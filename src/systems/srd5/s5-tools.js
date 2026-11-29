@@ -254,6 +254,39 @@ async function s5EncounterPdf(E) {
       for (const a of list) w.para(`<b><i>${esc(a.name)}.</i></b> ${a.html}${a.spells ? ' ' + a.spells.join('; ') : ''}`, { size: 8.5 });
     }
   }
+  // ---- damage tracker for the players: one row per token, no names or stats (they only see the table)
+  if (units.length) {
+    const head = () => {
+      w.newPage(); const H = w.H;
+      w.fill(0, H - 56, w.W, 56, w.dark);
+      w.T('DAMAGE TRACKER', w.MG, H - 32, 18, w.FB, rgb(1, 1, 1));
+      w.T(fit(`${E.name} · for the players. Each row is one creature on the table, by its token colour.`, w.CW, 8.5), w.MG, H - 47, 8.5, w.F, rgb(0.85, 0.85, 0.85));
+      w.y = H - 74;
+      w.box(w.MG, w.y - 16, w.CW, 16, { fill: w.light }); [['Creature', 0], ['What it looks like', C1], ['Damage dealt', C1 + C2], ['Conditions', C1 + C2 + C3]].forEach(([t, x]) => w.T(t.toUpperCase(), w.MG + x + 5, w.y - 11, 7, w.FB, w.grey)); w.y -= 16;
+    };
+    const C1 = 96, C2 = 160, C3 = 138, C4 = w.CW - C1 - C2 - C3, RH = 104, faint = rgb(0.75, 0.75, 0.75);
+    const order = S5TOK.map(x => x.name);
+    const rows = units.map((u, i) => ({ c: tokOf(u.key), i })).sort((a, b) => a.c && b.c ? order.indexOf(s5TokName(a.c)) - order.indexOf(s5TokName(b.c)) : a.i - b.i);
+    const short = ['Blinded', 'Charmed', 'Frightened', 'Grappled', 'Incapacitated', 'Invisible', 'Poisoned', 'Prone', 'Restrained', 'Stunned'];
+    head();
+    rows.forEach((r, n) => {
+      if (w.y - RH < w.MG + 14) head();
+      const y = w.y;
+      w.box(w.MG, y - RH, w.CW, RH, { bw: 0.8 });
+      [C1, C1 + C2, C1 + C2 + C3].forEach(x => w.line(w.MG + x, y, w.MG + x, y - RH, 0.6));
+      if (r.c) { dot(r.c, w.MG + 19, y - 21, 11); w.T(s5TokName(r.c) + (/\*$/.test(r.c) ? ' (2)' : ''), w.MG + 7, y - 48, 12, w.FB); }
+      else w.T('Creature ' + (n + 1), w.MG + 7, y - 20, 12, w.FB);
+      for (let l = 1; l <= 4; l++) w.line(w.MG + C1 + 7, y - 2 - l * 23, w.MG + C1 + C2 - 7, y - 2 - l * 23, 0.45, faint);
+      const dx = w.MG + C1 + C2;
+      for (let l = 1; l <= 3; l++) w.line(dx + 7, y - 2 - l * 23, dx + C3 - 7, y - 2 - l * 23, 0.45, faint);
+      w.T('Total', dx + 7, y - RH + 9, 7, w.F, w.grey); w.box(dx + 32, y - RH + 5, C3 - 40, 16, { border: faint, bw: 0.5 });
+      const sx = w.MG + C1 + C2 + C3, cw2 = C4 / 2;
+      short.forEach((k, i) => { const cx = sx + 6 + (i % 2) * cw2, cy = y - 18 - Math.floor(i / 2) * 18; w.cb(cx, cy, 9); w.T(fit(k, cw2 - 16, 7), cx + 12, cy + 1.5, 7); });
+      w.y -= RH;
+    });
+    w.y -= 10;
+    if (w.y > w.MG + 40) { w.T('Notes', w.MG, w.y - 4, 9, w.FB, w.grey); for (let l = 1; l * 18 < w.y - w.MG - 30; l++) w.line(w.MG, w.y - 6 - l * 18, w.W - w.MG, w.y - 6 - l * 18, 0.4, rgb(0.8, 0.8, 0.8)); }
+  }
   return w.bytes();
 }
 

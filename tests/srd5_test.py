@@ -121,6 +121,7 @@ async def main():
             pt = subprocess.run(['node', os.path.join(HERE, 'pdftext.mjs'), str(await (await dl.value).path())], capture_output=True, text=True, encoding='utf-8', cwd=HERE).stdout
             tok1 = (await pg.evaluate("JSON.parse(localStorage.getItem('st_srd5_enc')).tokens['bugbear-warrior|0']"))
             check('table sheet PDF: turn order, a card per creature with token, HP and conditions, stat blocks, licence', all(x in pt for x in ['XP budget', 'TURN ORDER', 'Bugbear Warrior #1', 'Bugbear Warrior #3', f'{tok1} token', 'MAX HP', 'HIT POINTS', 'bloodied <= 16', 'TEMP HP', 'Concentrating', 'STAT BLOCKS', 'Bugbear Warrior (x3)', 'SRD 5.2 material']), pt[:300])
+            check("table sheet PDF ends with the players' damage tracker: a row per token, no monster names after it", 'DAMAGE TRACKER' in pt and f'{tok1}' in pt.split('DAMAGE TRACKER')[1] and 'Bugbear' not in pt.split('DAMAGE TRACKER')[1] and 'Incapacitated' in pt.split('DAMAGE TRACKER')[1], pt.split('DAMAGE TRACKER')[-1][:300])
             # ---- step 4: initiative ----
             await pg.click('#s5-init'); await pg.wait_for_timeout(600)
             rows = await pg.evaluate("[...document.querySelectorAll('.s5irow')].map(r => [r.querySelector('.s5iname').firstElementChild.textContent, r.querySelector('.s5iinit').value])")
@@ -147,7 +148,7 @@ async def main():
             await go(sess); await pg.wait_for_timeout(500)
             async with pg.expect_download(timeout=90000) as dl: await pg.click('#s-export')
             pt = subprocess.run(['node', os.path.join(HERE, 'pdftext.mjs'), str(await (await dl.value).path())], capture_output=True, text=True, encoding='utf-8', cwd=HERE).stdout
-            check('session export: cover with party line, the encounter sheet', '4 characters, level' in pt and 'Bugbear Warrior' in pt, pt[:200])
+            check("session export: cover with party line, the encounter sheet and the players' damage tracker", '4 characters, level' in pt and 'Bugbear Warrior' in pt and 'DAMAGE TRACKER' in pt, pt[:200])
             mob = await ctx.new_page(); await mob.set_viewport_size({'width': 390, 'height': 844})
             await mob.goto(f'http://127.0.0.1:{port}/index.html'); await mob.wait_for_function("document.querySelector('#loading')?.style.display === 'none'", timeout=60000); await mob.wait_for_timeout(1200)
             await mob.click('#tabbar button[data-tab="browse"]'); await mob.wait_for_timeout(300)
