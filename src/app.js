@@ -688,7 +688,7 @@ async function deletePack(id) {
 function confirmSheet(msg, okLabel) {
   return new Promise(res => {
     const el = document.createElement('div');
-    el.style.cssText = 'position:fixed;inset:0;z-index:90;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;padding:20px';
+    el.style.cssText = 'position:fixed;inset:0;z-index:100;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;padding:20px';
     el.innerHTML = `<div style="background:var(--panel);border:1px solid var(--line2);border-radius:8px;padding:18px;max-width:420px;width:100%"><div style="margin-bottom:14px">${esc(msg)}</div><div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn ghost" data-r="0">Cancel</button><button class="btn" data-r="1">${esc(okLabel)}</button></div></div>`;
     el.onclick = e => { const b = e.target.closest('[data-r]'); if (b || e.target === el) { el.remove(); res(b && b.dataset.r === '1'); } };
     document.body.appendChild(el);

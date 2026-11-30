@@ -688,7 +688,7 @@ async function deletePack(id) {
 function confirmSheet(msg, okLabel) {
   return new Promise(res => {
     const el = document.createElement('div');
-    el.style.cssText = 'position:fixed;inset:0;z-index:90;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;padding:20px';
+    el.style.cssText = 'position:fixed;inset:0;z-index:100;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;padding:20px';
     el.innerHTML = `<div style="background:var(--panel);border:1px solid var(--line2);border-radius:8px;padding:18px;max-width:420px;width:100%"><div style="margin-bottom:14px">${esc(msg)}</div><div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn ghost" data-r="0">Cancel</button><button class="btn" data-r="1">${esc(okLabel)}</button></div></div>`;
     el.onclick = e => { const b = e.target.closest('[data-r]'); if (b || e.target === el) { el.remove(); res(b && b.dataset.r === '1'); } };
     document.body.appendChild(el);
@@ -1176,7 +1176,7 @@ function classIndex() {
 window.__stSave = (name, blob) => deliverFile(name, blob);
 window.__stGotoPage = pg => gotoPage(String(pg));
 function respitePage() {
-  $('#main').innerHTML = `<div class="resp"><div class="resp-bar"><b>Respite &amp; Downtime</b><span class="sp"></span><span class="rlinks">Rules: <a href="#book--heroes--the-basics--respite">Respite</a> · <a href="#book--heroes--downtime-projects">Downtime projects</a> · <a href="#book--heroes--rewards--renown">Renown &amp; followers</a></span></div><iframe id="respframe" src="respite.html?v=76ba888f8c" title="Respite: a Draw Steel downtime companion"></iframe></div>`;
+  $('#main').innerHTML = `<div class="resp"><div class="resp-bar"><b>Respite &amp; Downtime</b><span class="sp"></span><span class="rlinks">Rules: <a href="#book--heroes--the-basics--respite">Respite</a> · <a href="#book--heroes--downtime-projects">Downtime projects</a> · <a href="#book--heroes--rewards--renown">Renown &amp; followers</a></span></div><iframe id="respframe" src="respite.html?v=187ea92561" title="Respite: a Draw Steel downtime companion"></iframe></div>`;
   document.title = 'Respite — Vanadium';
 }
 
@@ -4680,7 +4680,7 @@ const CARD_COL = { quest: '#a87a1e' };   // colours per card kind; systems add t
 let CARDS = store.get('cards', null) || {};
 if (!CARDS.deck) CARDS.deck = (CARDS.items || []).map(x => ({ k: 'item', id: x.id, n: x.n }));
 delete CARDS.items;
-CARDS = { size: 'poker', backs: true, craft: false, tab: 'item', quests: [], followers: [], ...CARDS };
+CARDS = { size: 'poker', backs: true, craft: false, tab: 'item', quests: [], followers: [], own: [], ...CARDS };
 const saveCards = () => store.set('cards', CARDS);
 const uid = p => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
 
@@ -4690,6 +4690,12 @@ function questCard(q) {
   const rw = (q.rewards || []).filter(r => r.value || r.label === 'Other');
   if (rw.length) paras.push('<b>Rewards</b><br>' + rw.map(r => `[] <b>${esc(r.label)}:</b> ${esc(r.value)}`).join('<br>'));
   return { name: q.title || 'Quest', sub: 'Quest' + (q.from ? ' · ' + q.from : ''), keywords: '', paras, color: q.color || CARD_COL.quest, back: 'Quest', check: true, foot: q.source || '' };
+}
+// your own cards ("+ Create card"): free text; a blank line starts a paragraph, "[] " at the start of a line is a tick box, **bold**
+const OWN_COL = '#3b4a63';
+function ownCard(o) {
+  const paras = String(o.text || '').split(/\n\s*\n/).map(p => p.trim()).filter(Boolean).map(p => esc(p).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/\n/g, '<br>'));
+  return { name: o.title || 'Card', sub: o.sub || '', keywords: '', paras, color: o.color || OWN_COL, back: o.back || o.sub || 'Card', check: !!o.check, foot: '', hint: 'own' };
 }
 // ---- icons (game-icons.net CC BY 3.0, Material Design Icons Apache 2.0) ----
 const ICON_LIBS = { gi: { name: 'Game icons', n: 4134, credit: 'game-icons.net (CC BY 3.0)' }, mdi: { name: 'Material icons', n: 7636, credit: 'Material Design Icons (Apache 2.0)' } };
@@ -4715,12 +4721,14 @@ const cardKey = d => d.k + ':' + d.id;
 function custOf(d) { return (CARDS.custom || {})[cardKey(d)] || {}; }
 function deckEntry(d) {
   let e = null;
-  if (d.k === 'quest') { const q = CARDS.quests.find(x => x.id === d.id); e = q && { label: q.title, kind: 'Quest', c: questCard(q), obj: q }; if (e) e.c.hint = 'quest'; }
+  if (d.k === 'own') { const o = (CARDS.own || []).find(x => x.id === d.id); e = o && { label: o.title, kind: 'Your card', c: ownCard(o), obj: o }; if (e && o.icon) e.c.icon0 = o.icon; }
+  else if (d.k === 'quest') { const q = CARDS.quests.find(x => x.id === d.id); e = q && { label: q.title, kind: 'Quest', c: questCard(q), obj: q }; if (e) e.c.hint = 'quest'; }
   else { const k = (SYS.cards?.kinds || {})[d.k]; e = k ? k.entry(d) : null; }   // system card kinds (Draw Steel: treasures, followers)
   if (!e) return null;
   const cu = custOf(d), c = e.c;
   if (cu.title) c.name = cu.title; if (cu.sub) c.sub = cu.sub; if (cu.color) c.color = cu.color; if (cu.back) c.back = cu.back;
-  c.icon = cu.icon === 'none' ? null : (cu.icon || autoIcon(c));
+  const ic = cu.icon || c.icon0; delete c.icon0;
+  c.icon = ic === 'none' ? null : (ic || autoIcon(c));
   return e;
 }
 const addToDeck = (k, id) => { const ex = CARDS.deck.find(x => x.k === k && x.id === id); if (ex) ex.n++; else CARDS.deck.push({ k, id, n: 1 }); };
@@ -4746,8 +4754,10 @@ function cardsPage() {
   if (tab === 'quest') adder = `<div class="cardadd"><button class="btn" id="q-new">+ New quest card</button>${C.questsFromChapter ? '<button class="btn ghost" id="q-adv">Create from adventure…</button>' : ''}
       ${CARDS.quests.length ? `<select id="q-pick"><option value="">Add one of your quests again…</option>${CARDS.quests.map(q => `<option value="${q.id}">${esc(q.title)}</option>`).join('')}</select>` : ''}</div>`;
   else if (kinds[tab]) adder = kinds[tab].adder();
+  const own = CARDS.own || [];
   $('#main').innerHTML = `<div class="neghub cardsp"><h1>Cards</h1>
-    <p class="note">Print ${esc(C.intro || 'quests')} as cards. Click any card to change its icon, colour or text.</p>
+    <p class="note">Print ${esc(C.intro || 'quests')} as cards, or create your own. Click any card to change its icon, colour or text.</p>
+    <div class="cardadd cown"><button class="btn" id="c-own">+ Create card</button>${own.length ? `<select id="c-ownpick"><option value="">Add one of your cards again…</option>${own.map(o => `<option value="${o.id}">${esc(o.title || 'Card')}</option>`).join('')}</select>` : ''}</div>
     ${tabs}${adder}
     <div class="cdesign"><div class="cd-h">Card style</div><div class="cstyles">${Object.entries(CARD_STYLES).map(([k, [l, d]]) => `<button class="cstyle ${st === k ? 'on' : ''}" data-cstyle="${k}"><span class="cs-prev st-${k}"><i></i><em></em><em></em></span><b>${l}</b><small>${d}</small></button>`).join('')}</div>
       <div class="cardopts"><label>Size <select id="c-size">${Object.entries(CARD_SIZES).map(([k, v]) => `<option value="${k}" ${CARDS.size === k ? 'selected' : ''}>${v[0]}</option>`).join('')}</select></label>
@@ -4764,6 +4774,8 @@ function cardsPage() {
   const re = () => { saveCards(); cardsPage(); };
   $$('[data-ctab]').forEach(b => b.onclick = () => { CARDS.tab = b.dataset.ctab; re(); });
   $$('[data-cstyle]').forEach(b => b.onclick = () => { CARDS.style = b.dataset.cstyle; re(); });
+  $('#c-own').onclick = () => ownCardEditor(null);
+  if ($('#c-ownpick')) $('#c-ownpick').onchange = e => { if (e.target.value) { addToDeck('own', e.target.value); re(); } };
   if ($('#q-new')) $('#q-new').onclick = () => questEditor(null);
   if ($('#q-adv')) $('#q-adv').onclick = questsFromAdventureDialog;
   if ($('#q-pick')) $('#q-pick').onchange = e => { if (e.target.value) { addToDeck('quest', e.target.value); re(); } };
@@ -4779,7 +4791,7 @@ function cardsPage() {
   $$('[data-cinc]').forEach(b => b.onclick = () => { CARDS.deck[+b.dataset.cinc].n++; re(); });
   $$('[data-cdec]').forEach(b => b.onclick = () => { const x = CARDS.deck[+b.dataset.cdec]; x.n--; if (x.n <= 0) CARDS.deck.splice(+b.dataset.cdec, 1); re(); });
   $$('[data-crm]').forEach(b => b.onclick = () => { CARDS.deck.splice(+b.dataset.crm, 1); re(); });
-  $$('[data-cust]').forEach(b => b.onclick = () => cardCustomizer(+b.dataset.cust));
+  $$('[data-cust]').forEach(b => b.onclick = () => { const d = CARDS.deck[+b.dataset.cust]; if (d.k === 'own') ownCardEditor(CARDS.own.find(x => x.id === d.id)); else cardCustomizer(+b.dataset.cust); });
   $$('[data-cicon]').forEach(b => b.onclick = () => { const d = CARDS.deck[+b.dataset.cicon]; const e = deckEntry(d); iconPicker(e.c, ref => { setCust(d, { icon: ref }); re(); }); });
   if ($('#c-pdf')) $('#c-pdf').onclick = () => runPdfJob($('#c-pdf'), 'Export cards PDF', async () => { const b = await exportCardsPdf($('#c-pdf')); await deliverFile('vanadium-cards.pdf', new Blob([b], { type: 'application/pdf' })); });
   document.title = 'Cards — Vanadium';
@@ -4870,6 +4882,39 @@ function questEditor(q) {
     $('#qe-ok', el).onclick = () => { keep(); if (!q.title) { toast('Give the quest a name'); return; } q.rewards = q.rewards.filter(r => r.value); const i = CARDS.quests.findIndex(x => x.id === q.id); if (i >= 0) CARDS.quests[i] = q; else { CARDS.quests.push(q); addToDeck('quest', q.id); } CARDS.tab = 'quest'; saveCards(); el.remove(); cardsPage(); };
   };
   draw(); document.body.appendChild(el); setTimeout(() => $('#qe-t', el)?.focus(), 30);
+}
+// ---- your own card ----
+function ownCardEditor(o) {
+  const isNew = !o; o = o ? JSON.parse(JSON.stringify(o)) : { id: uid('o'), title: '', sub: '', text: '', color: OWN_COL, back: '', icon: '' };
+  const el = document.createElement('div'); el.className = 'dlg';
+  const keep = () => { o.title = $('#oc-t', el).value.trim(); o.sub = $('#oc-s', el).value.trim(); o.text = $('#oc-x', el).value.replace(/\s+$/, ''); o.back = $('#oc-b', el).value.trim(); o.check = $('#oc-ck', el).checked; };
+  const prev = () => { const c = ownCard(o); c.icon = o.icon === 'none' ? null : (o.icon || autoIcon(c)); return c; };
+  const draw = () => {
+    const c = prev();
+    el.innerHTML = `<div class="dlg-b ccust"><h2>${isNew ? 'Create a card' : 'Edit your card'}</h2><div class="ccust-g"><div class="ccust-f">
+      <label class="negnotes">Title<input id="oc-t" value="${esc(o.title)}" placeholder="e.g. Key to the Old Mill"></label>
+      <label class="negnotes">Subtitle (optional)<input id="oc-s" value="${esc(o.sub)}" placeholder="e.g. Item · found in the cellar"></label>
+      <label class="negnotes">Text<textarea id="oc-x" rows="7" placeholder="What the card says. A blank line starts a new paragraph.">${esc(o.text)}</textarea></label>
+      <p class="note" style="margin:2px 0 8px"><code>**bold**</code> · start a line with <code>[] </code> for a tick box.</p>
+      <div class="negnotes">Icon</div><div class="cc-icon"><span class="cd-ic big" style="--cc:${c.color}">${c.icon ? iconSvg(c.icon) : '—'}</span><button class="btn ghost sm" id="oc-pick">Choose icon…</button><button class="btn ghost sm" id="oc-noicon">No icon</button>${o.icon ? '<button class="btn ghost sm" id="oc-autoi">Automatic</button>' : ''}</div>
+      <div class="negnotes">Colour</div><div class="cc-pal">${CARD_PALETTE.map(x => `<button data-col="${x}" style="background:${x}" class="${c.color.toLowerCase() === x ? 'on' : ''}"></button>`).join('')}<input type="color" id="oc-col" value="${c.color}" title="Custom colour"></div>
+      <label class="negnotes">Label on the back (optional)<input id="oc-b" value="${esc(o.back)}" placeholder="${esc(o.sub || 'Card')}"></label>
+      <label class="row-c"><input type="checkbox" id="oc-ck" ${o.check ? 'checked' : ''}> Tick box in the corner</label>
+      </div><div class="ccust-p">${cardHtml(c, 1, -1)}</div></div>
+      <div class="dlgfoot">${!isNew ? '<button class="btn danger" id="oc-del">Delete card</button>' : ''}<span style="flex:1"></span><button class="btn ghost" id="oc-x2">Cancel</button><button class="btn" id="oc-ok">${isNew ? 'Add to deck' : 'Save'}</button></div></div>`;
+    // text fields only refresh the preview (a full redraw on blur would race a click on another control)
+    let tm; ['#oc-t', '#oc-s', '#oc-b', '#oc-x'].forEach(q => $(q, el).oninput = () => { clearTimeout(tm); tm = setTimeout(() => { keep(); const p = $('.ccust-p', el); if (p) p.innerHTML = cardHtml(prev(), 1, -1); }, 150); });
+    $('#oc-ck', el).onchange = () => { keep(); draw(); };
+    $('#oc-pick', el).onclick = () => { keep(); iconPicker(prev(), ref => { o.icon = ref; draw(); }); };
+    $('#oc-noicon', el).onclick = () => { keep(); o.icon = 'none'; draw(); };
+    if ($('#oc-autoi', el)) $('#oc-autoi', el).onclick = () => { keep(); o.icon = ''; draw(); };
+    $$('[data-col]', el).forEach(b => b.onclick = () => { keep(); o.color = b.dataset.col; draw(); });
+    $('#oc-col', el).onchange = e2 => { keep(); o.color = e2.target.value; draw(); };
+    $('#oc-x2', el).onclick = () => el.remove();
+    if ($('#oc-del', el)) $('#oc-del', el).onclick = async () => { if (await confirmSheet(`Delete your card “${o.title || 'Card'}”?`, 'Delete')) { CARDS.own = CARDS.own.filter(x => x.id !== o.id); CARDS.deck = CARDS.deck.filter(x => !(x.k === 'own' && x.id === o.id)); if (CARDS.custom) delete CARDS.custom['own:' + o.id]; saveCards(); el.remove(); cardsPage(); } };
+    $('#oc-ok', el).onclick = () => { keep(); if (!o.title) { toast('Give the card a title'); $('#oc-t', el).focus(); return; } CARDS.own = CARDS.own || []; const i = CARDS.own.findIndex(x => x.id === o.id); if (i >= 0) CARDS.own[i] = o; else { CARDS.own.push(o); addToDeck('own', o.id); } saveCards(); el.remove(); cardsPage(); };
+  };
+  draw(); document.body.appendChild(el); setTimeout(() => $('#oc-t', el)?.focus(), 30);
 }
 // ---- quests from an adventure ----
 function questsFromAdventureDialog() {
@@ -5066,7 +5111,7 @@ async function buildCardsPdf(opt = {}) {
 // ---- QR codes → public card JPGs (uploaded through sync.php, served by card.php) ----
 let qrLoad = null;
 function loadQr() {  // lib/qrcode.js: qrcode-generator 1.4.4 (MIT), defines window.qrcode
-  return qrLoad || (qrLoad = new Promise((res, rej) => { if (window.qrcode) return res(); const s = document.createElement('script'); s.src = 'lib/qrcode.js?v=76ba888f8c'; s.onload = res; s.onerror = () => { qrLoad = null; rej(new Error('could not load the QR code library')); }; document.head.appendChild(s); }));
+  return qrLoad || (qrLoad = new Promise((res, rej) => { if (window.qrcode) return res(); const s = document.createElement('script'); s.src = 'lib/qrcode.js?v=187ea92561'; s.onload = res; s.onerror = () => { qrLoad = null; rej(new Error('could not load the QR code library')); }; document.head.appendChild(s); }));
 }
 // 22-char id from the key's private salt + what the face looks like: stable, but unguessable
 async function cardImageId(salt, content) {

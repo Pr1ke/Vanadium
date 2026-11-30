@@ -84,7 +84,7 @@ src/                   ← sources you edit
   print.js             ← PDF writer (makeWriter, Times/Helvetica sets), pdf-lib loader, deliverFile, markdown PDFs, mergePdfs
   ns.js                ← beta storage separation (inlined first in index.html and respite.html)
   sess.js              ← sessions: folders, markdown pages, overview, whole-session PDF. Other item types come from the system
-  cards.js             ← card generator: quest cards, styles, icons, customiser, card PDF, QR pictures. Other card kinds come from the system
+  cards.js             ← card generator: quest cards, your own cards ("+ Create card": CARDS.own, deck kind 'own', ownCardEditor), styles, icons, customiser, card PDF, QR pictures. Other card kinds come from the system
   sync.js, *.php       ← sync client, sync/update/card servers (system-neutral)
   systems/drawsteel/   ← THE DRAW STEEL SYSTEM MODULE (§5b)
 
@@ -340,6 +340,7 @@ Goal: one codebase for several rule systems (Draw Steel now, D&D 5e from the SRD
   - `python tests/systems_test.py`: the system switch and per-system data, using the sample system fixture (needs a build).
   - `python tests/srd5_test.py`: the 5e system: content, links, search, books, pins, attribution in the footer and PDFs, no trademarks (needs a build).
   - `python tests/s5import_test.py [--folder DIR]`: the 5e JSON importer and 5e cards, on the invented fixture; with `--folder`, it also imports a real folder locally.
+  - `python tests/cards_test.py [--shots DIR]`: "+ Create card" in both systems: editor preview, deck, re-edit, add again, PDF, reload, delete (needs a build).
   - `python tests/sessions_test.py`: folders in sessions, in both systems: adding into a folder, nesting, moving, reordering, folding, folder PDF, export contents, removing a folder (needs a build).
   - `python tests/beta_storage_test.py`: the `vanadium/` and `vanadiumBeta/` copies on one address keep separate browser storage (needs a build).
   - **`python tests/snapshot.py out.json --system srd5`** crawls another system, which is useful for catching JS errors.
