@@ -568,3 +568,6 @@ body.mob .mdedit{grid-template-columns:1fr}body.mob .mdprev{max-height:none}
 .soverview .beitem[style*="--d"]{margin-left:calc(var(--d) * 22px)}
 .soverview .beitem.sfold-o{border-left:3px solid var(--gold)}
 #d-move{background:var(--bg);color:var(--ink);border:1px solid var(--line2);border-radius:4px;padding:5px 6px;font-size:13px;max-width:220px}
+/* own cards: size and text size side by side; preview follows the chosen text size */
+.cc-row{display:flex;gap:10px;flex-wrap:wrap}.cc-row>label{flex:1;min-width:160px}.cc-row select{width:100%}
+.icard.ic-fs .ic-b{font-size:var(--fs)}

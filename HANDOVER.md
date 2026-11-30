@@ -84,7 +84,7 @@ src/                   ← sources you edit
   print.js             ← PDF writer (makeWriter, Times/Helvetica sets), pdf-lib loader, deliverFile, markdown PDFs, mergePdfs
   ns.js                ← beta storage separation (inlined first in index.html and respite.html)
   sess.js              ← sessions: folders, markdown pages, overview, whole-session PDF. Other item types come from the system
-  cards.js             ← card generator: quest cards, your own cards ("+ Create card": CARDS.own, deck kind 'own', ownCardEditor), styles, icons, customiser, card PDF, QR pictures. Other card kinds come from the system
+  cards.js             ← card generator: quest cards, your own cards ("+ Create card": CARDS.own, deck kind 'own', ownCardEditor; each can have its own card size `size` and fixed text size `fs`; the PDF puts each size on its own sheets, deck size first, and records each front's position for the QR pictures), styles, icons, customiser, card PDF, QR pictures. Other card kinds come from the system
   sync.js, *.php       ← sync client, sync/update/card servers (system-neutral)
   systems/drawsteel/   ← THE DRAW STEEL SYSTEM MODULE (§5b)
 

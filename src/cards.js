@@ -18,9 +18,10 @@ function questCard(q) {
 }
 // your own cards ("+ Create card"): free text; a blank line starts a paragraph, "[] " at the start of a line is a tick box, **bold**
 const OWN_COL = '#3b4a63';
+const CARD_FONTS = [['', 'Fit to card'], ['6.5', 'Small (6.5 pt)'], ['8', 'Normal (8 pt)'], ['9.5', 'Large (9.5 pt)'], ['11', 'Extra large (11 pt)'], ['13', 'Huge (13 pt)']];
 function ownCard(o) {
   const paras = String(o.text || '').split(/\n\s*\n/).map(p => p.trim()).filter(Boolean).map(p => esc(p).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/\n/g, '<br>'));
-  return { name: o.title || 'Card', sub: o.sub || '', keywords: '', paras, color: o.color || OWN_COL, back: o.back || o.sub || 'Card', check: !!o.check, foot: '', hint: 'own' };
+  return { name: o.title || 'Card', sub: o.sub || '', keywords: '', paras, color: o.color || OWN_COL, back: o.back || o.sub || 'Card', check: !!o.check, foot: '', hint: 'own', ...(CARD_SIZES[o.size] ? { size: o.size } : {}), ...(+o.fs ? { fs: +o.fs } : {}) };
 }
 // ---- icons (game-icons.net CC BY 3.0, Material Design Icons Apache 2.0) ----
 const ICON_LIBS = { gi: { name: 'Game icons', n: 4134, credit: 'game-icons.net (CC BY 3.0)' }, mdi: { name: 'Material icons', n: 7636, credit: 'Material Design Icons (Apache 2.0)' } };
@@ -61,7 +62,8 @@ function cardHtml(c, n, i) {
   const st = CARDS.style || 'modern';
   const body = `${c.stats ? `<div class="ic-st">${c.stats.map(([l, v]) => `<span><small>${esc(l)}</small>${esc(v)}</span>`).join('')}</div>` : ''}${c.paras.map(p => `<p>${p.replace(/(^|<br>)\[\] /g, '$1<span class="ic-bx"></span>')}</p>`).join('')}`;
   const ic = c.icon ? iconSvg(c.icon) : '';
-  return `<div class="icard st-${st}" style="--cc:${c.color}" data-cust="${i}" title="Click to customise">
+  const sz = CARD_SIZES[c.size], ar = sz ? `;aspect-ratio:${sz[1]}/${sz[2]}` : '', fz = +c.fs ? `;--fs:${(+c.fs * 1.3).toFixed(1)}px` : '';
+  return `<div class="icard st-${st}${+c.fs ? ' ic-fs' : ''}" style="--cc:${c.color}${ar}${fz}" data-cust="${i}" title="Click to customise">
     <div class="ic-h">${ic ? `<span class="ic-i">${ic}</span>` : ''}<span class="ic-t"><b>${esc(c.name)}</b><small>${esc(c.sub)}</small></span>${c.check ? '<span class="ic-ck"></span>' : ''}</div>
     <div class="ic-b">${st === 'classic' ? '<div class="ic-orn"><i></i><span></span><i></i></div>' : ''}${c.keywords ? `<div class="ic-kw">${esc(c.keywords)}</div>` : ''}${body}${CARDS.watermark !== false && ic ? `<span class="ic-wm">${ic}</span>` : ''}</div>
     ${n > 1 ? `<span class="ic-n">×${n}</span>` : ''}</div>`;
@@ -212,7 +214,7 @@ function questEditor(q) {
 function ownCardEditor(o) {
   const isNew = !o; o = o ? JSON.parse(JSON.stringify(o)) : { id: uid('o'), title: '', sub: '', text: '', color: OWN_COL, back: '', icon: '' };
   const el = document.createElement('div'); el.className = 'dlg';
-  const keep = () => { o.title = $('#oc-t', el).value.trim(); o.sub = $('#oc-s', el).value.trim(); o.text = $('#oc-x', el).value.replace(/\s+$/, ''); o.back = $('#oc-b', el).value.trim(); o.check = $('#oc-ck', el).checked; };
+  const keep = () => { o.title = $('#oc-t', el).value.trim(); o.sub = $('#oc-s', el).value.trim(); o.text = $('#oc-x', el).value.replace(/\s+$/, ''); o.back = $('#oc-b', el).value.trim(); o.check = $('#oc-ck', el).checked; o.size = $('#oc-size', el).value; o.fs = $('#oc-fs', el).value; };
   const prev = () => { const c = ownCard(o); c.icon = o.icon === 'none' ? null : (o.icon || autoIcon(c)); return c; };
   const draw = () => {
     const c = prev();
@@ -223,6 +225,8 @@ function ownCardEditor(o) {
       <p class="note" style="margin:2px 0 8px"><code>**bold**</code> · start a line with <code>[] </code> for a tick box.</p>
       <div class="negnotes">Icon</div><div class="cc-icon"><span class="cd-ic big" style="--cc:${c.color}">${c.icon ? iconSvg(c.icon) : '—'}</span><button class="btn ghost sm" id="oc-pick">Choose icon…</button><button class="btn ghost sm" id="oc-noicon">No icon</button>${o.icon ? '<button class="btn ghost sm" id="oc-autoi">Automatic</button>' : ''}</div>
       <div class="negnotes">Colour</div><div class="cc-pal">${CARD_PALETTE.map(x => `<button data-col="${x}" style="background:${x}" class="${c.color.toLowerCase() === x ? 'on' : ''}"></button>`).join('')}<input type="color" id="oc-col" value="${c.color}" title="Custom colour"></div>
+      <div class="cc-row"><label class="negnotes">Card size<select id="oc-size"><option value="">Same as the deck (${esc((CARD_SIZES[CARDS.size] || CARD_SIZES.poker)[0])})</option>${Object.entries(CARD_SIZES).map(([k, v]) => `<option value="${k}" ${o.size === k ? 'selected' : ''}>${v[0]}</option>`).join('')}</select></label>
+        <label class="negnotes">Text size<select id="oc-fs">${CARD_FONTS.map(([v, l]) => `<option value="${v}" ${String(o.fs || '') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label></div>
       <label class="negnotes">Label on the back (optional)<input id="oc-b" value="${esc(o.back)}" placeholder="${esc(o.sub || 'Card')}"></label>
       <label class="row-c"><input type="checkbox" id="oc-ck" ${o.check ? 'checked' : ''}> Tick box in the corner</label>
       </div><div class="ccust-p">${cardHtml(c, 1, -1)}</div></div>
@@ -230,6 +234,7 @@ function ownCardEditor(o) {
     // text fields only refresh the preview (a full redraw on blur would race a click on another control)
     let tm; ['#oc-t', '#oc-s', '#oc-b', '#oc-x'].forEach(q => $(q, el).oninput = () => { clearTimeout(tm); tm = setTimeout(() => { keep(); const p = $('.ccust-p', el); if (p) p.innerHTML = cardHtml(prev(), 1, -1); }, 150); });
     $('#oc-ck', el).onchange = () => { keep(); draw(); };
+    ['#oc-size', '#oc-fs'].forEach(q => $(q, el).onchange = () => { keep(); draw(); });
     $('#oc-pick', el).onclick = () => { keep(); iconPicker(prev(), ref => { o.icon = ref; draw(); }); };
     $('#oc-noicon', el).onclick = () => { keep(); o.icon = 'none'; draw(); };
     if ($('#oc-autoi', el)) $('#oc-autoi', el).onclick = () => { keep(); o.icon = ''; draw(); };
@@ -283,9 +288,16 @@ async function buildCardsPdf(opt = {}) {
   if (opt.qr) await loadQr();
   await loadIcons('gi'); if (CARDS.deck.some(d => (custOf(d).icon || '').startsWith('mdi:'))) await loadIcons('mdi');
   const w = await makeWriter('Cards', { footer: false }); const { rgb } = w; const ST = CARDS.style || 'modern';
-  const [, mw, mh] = CARD_SIZES[CARDS.size] || CARD_SIZES.poker; const mm = 2.83465; const cw = mw * mm, ch = mh * mm, gap = 3 * mm;
-  const cols = Math.max(1, Math.floor((w.W - 20 + gap) / (cw + gap))), rows = Math.max(1, Math.floor((w.H - 30 + gap) / (ch + gap))); const per = cols * rows;
-  const ox = (w.W - (cols * cw + (cols - 1) * gap)) / 2, oy = (w.H - (rows * ch + (rows - 1) * gap)) / 2 + 4;
+  // geometry depends on the card size; a card can have its own size (c.size), so sizes are laid out on separate sheets
+  const mm = 2.83465, gap = 3 * mm; let cw, ch, cols, rows, per, ox, oy, G, bodyX, bodyW;
+  const setGeo = k => {
+    const [, mw, mh] = CARD_SIZES[k] || CARD_SIZES.poker; cw = mw * mm; ch = mh * mm;
+    cols = Math.max(1, Math.floor((w.W - 20 + gap) / (cw + gap))); rows = Math.max(1, Math.floor((w.H - 30 + gap) / (ch + gap))); per = cols * rows;
+    ox = (w.W - (cols * cw + (cols - 1) * gap)) / 2; oy = (w.H - (rows * ch + (rows - 1) * gap)) / 2 + 4;
+    // per style: header height (from top), body inset, footer reserve
+    G = { modern: { head: 34, inset: 5, foot: 18 }, classic: { head: 52, inset: 9, foot: 20 }, bold: { head: Math.min(78, ch * 0.3), inset: 6, foot: 16 }, minimal: { head: 32, inset: 4, foot: 16 } }[ST];
+    bodyX = G.inset + PAD - 3; bodyW = cw - 2 * bodyX;
+  };
   const hexA = h => { const v = parseInt(String(h).slice(1), 16); return [(v >> 16) / 255, ((v >> 8) & 255) / 255, (v & 255) / 255]; };
   const hex = h => rgb(...hexA(h));
   const tint = (h, k) => rgb(...hexA(h).map(c => c + (1 - c) * k));
@@ -298,26 +310,33 @@ async function buildCardsPdf(opt = {}) {
   const times = ST === 'classic';
   const fonts = times ? { r: w.TR, b: w.TB, i: w.TI } : { r: w.F, b: w.FB, i: w.FI };
   const PAD = 10, STC = 5;
-  // geometry per style: header height (from top), body inset, footer reserve
-  const G = { modern: { head: 34, inset: 5, foot: 18 }, classic: { head: 52, inset: 9, foot: 20 }, bold: { head: Math.min(78, ch * 0.3), inset: 6, foot: 16 }, minimal: { head: 32, inset: 4, foot: 16 } }[ST];
   const statH = c => c.stats ? Math.ceil(c.stats.length / STC) * 19 + 4 : 0;
-  const bodyX = G.inset + PAD - 3, bodyW = cw - 2 * bodyX;
   const faces = [];
   const minSize = CARDS.text === 'large' ? 7.5 : 6, maxSize = CARDS.text === 'large' ? 9.5 : 8.5;
-  for (const d of CARDS.deck) {
-    const e = deckEntry(d); if (!e) continue; const c = e.c;
+  const deckSize = CARD_SIZES[CARDS.size] ? CARDS.size : 'poker';
+  const entries = CARDS.deck.map(d => ({ d, e: deckEntry(d) })).filter(x => x.e);
+  const sizeOf = c => CARD_SIZES[c.size] ? c.size : deckSize;
+  const groups = [deckSize, ...Object.keys(CARD_SIZES).filter(k => k !== deckSize)].map(k => [k, entries.filter(x => sizeOf(x.e.c) === k)]).filter(([, xs]) => xs.length);
+  const layoutFaces = xs => { const out = [];
+  for (const { d, e } of xs) {
+    const c = e.c;
     const avail = k => ch - G.head - (ST === 'classic' ? 14 : 8) - (c.keywords ? 10 : 0) - G.foot - (k === 0 ? statH(c) : 0);
     const html = c.paras.join('<br><br>'); const lo = { width: bodyW, times };
     let size = maxSize, lines;
-    for (; size >= minSize; size -= 0.25) { lines = w.layout(html, { ...lo, size }); if (lines.length * size * 1.22 <= avail(0)) break; }
-    if (size < minSize) { size = minSize; lines = w.layout(html, { ...lo, size }); }
+    if (+c.fs) { size = +c.fs; lines = w.layout(html, { ...lo, size }); }   // a fixed text size: no shrinking, long text continues on more cards
+    else {
+      for (; size >= minSize; size -= 0.25) { lines = w.layout(html, { ...lo, size }); if (lines.length * size * 1.22 <= avail(0)) break; }
+      if (size < minSize) { size = minSize; lines = w.layout(html, { ...lo, size }); }
+    }
     const chunks = []; let k = 0, pos = 0;
     while (pos < lines.length || !chunks.length) { const n = Math.max(1, Math.floor(avail(k) / (size * 1.22))); let sl = lines.slice(pos, pos + n); while (sl.length && !sl[0].length) { pos++; sl = lines.slice(pos, pos + n); } chunks.push(sl); pos += n; k++; if (pos >= lines.length) break; }
-    for (let n = 0; n < d.n; n++) chunks.forEach((ls, i) => faces.push({ c, lines: ls, size, first: i === 0, part: chunks.length > 1 ? `${i + 1}/${chunks.length}` : '' }));
+    for (let n = 0; n < d.n; n++) chunks.forEach((ls, i) => out.push({ c, lines: ls, size, first: i === 0, part: chunks.length > 1 ? `${i + 1}/${chunks.length}` : '' }));
   }
+  return out; };
+  const sized = groups.map(([k, xs]) => { setGeo(k); const fs = layoutFaces(xs); fs.forEach(f => { f.cs = k; faces.push(f); }); return [k, fs]; });
   faces.forEach((f, i) => f.idx = i);
   // everything that changes how a face looks → same key means the same picture
-  if (opt.collect) { opt.collect.faces = faces.map(f => JSON.stringify({ v: 1, ST, cs: CARDS.size || 'poker', wm: CARDS.watermark !== false, fs: f.size, part: f.part, c: f.c })); opt.collect.geo = { cols, rows, per, ox, oy, cw, ch, gap, W: w.W, H: w.H }; }
+  if (opt.collect) opt.collect.faces = faces.map(f => JSON.stringify({ v: 1, ST, cs: f.cs, wm: CARDS.watermark !== false, fs: f.size, part: f.part, c: f.c }));
   const drawText = (f, x, yy, ink) => {
     for (const ln of f.lines) { let xx = x;
       for (const t of ln) { if (t.sp) xx += fonts.r.widthOfTextAtSize(' ', f.size);
@@ -424,12 +443,16 @@ async function buildCardsPdf(opt = {}) {
   };
   const crop = (x, y) => { const L = 6, g = 2; const c = rgb(0.6, 0.6, 0.6); [[x, y], [x + cw, y], [x, y + ch], [x + cw, y + ch]].forEach(([px, py]) => { const sx = px === x ? -1 : 1, sy = py === y ? -1 : 1; w.line(px + sx * g, py, px + sx * (g + L), py, 0.3, c); w.line(px, py + sy * g, px, py + sy * (g + L), 0.3, c); }); };
   const credit = () => w.T('Icons: game-icons.net (CC BY 3.0) · Material Design Icons (Apache 2.0) · ' + SYS.pdfNotice, 20, 10, 5.5, w.F, rgb(0.6, 0.6, 0.6));
-  for (let p0 = 0; p0 < faces.length; p0 += per) {
-    const pageFaces = faces.slice(p0, p0 + per);
-    w.newPage(); credit();
-    pageFaces.forEach((f, i) => { const c = i % cols, r = Math.floor(i / cols); const x = ox + c * (cw + gap), y = w.H - oy - (r + 1) * ch - r * gap; crop(x, y); drawFront(f, x, y); });
-    if (!opt.frontsOnly && (CARDS.backs || opt.qr)) { w.newPage(); pageFaces.forEach((f, i) => { const c = cols - 1 - (i % cols), r = Math.floor(i / cols); const x = ox + c * (cw + gap), y = w.H - oy - (r + 1) * ch - r * gap; drawBack(f, x, y); }); }
+  for (const [k, gf] of sized) {
+    setGeo(k);
+    for (let p0 = 0; p0 < gf.length; p0 += per) {
+      const pageFaces = gf.slice(p0, p0 + per);
+      w.newPage(); credit();
+      pageFaces.forEach((f, i) => { const c = i % cols, r = Math.floor(i / cols); const x = ox + c * (cw + gap), y = w.H - oy - (r + 1) * ch - r * gap; crop(x, y); drawFront(f, x, y); f.pos = { p: w.pages, x, y, cw, ch }; });
+      if (!opt.frontsOnly && (CARDS.backs || opt.qr)) { w.newPage(); pageFaces.forEach((f, i) => { const c = cols - 1 - (i % cols), r = Math.floor(i / cols); const x = ox + c * (cw + gap), y = w.H - oy - (r + 1) * ch - r * gap; drawBack(f, x, y); }); }
+    }
   }
+  if (opt.collect) { opt.collect.pos = faces.map(f => f.pos); opt.collect.H = w.H; }   // where each front is, for the card pictures
   return w.bytes();
 }
 
@@ -457,18 +480,18 @@ async function exportCardsPdf(btn) {
   if (need.length) {
     const pdfjs = await loadPdfjs();
     const task = pdfjs.getDocument({ data: fronts, isEvalSupported: false, verbosity: 0 }), doc = await task.promise;
-    const g = col.geo, scale = 3.5;  // ≈ 250 dpi
+    const scale = 3.5;  // ≈ 250 dpi
     let pageNo = 0, pageCanvas = null, done = 0;
     for (const { id, i } of need) {
-      const p = Math.floor(i / g.per) + 1, k = i % g.per, cc = k % g.cols, rr = Math.floor(k / g.cols);
+      const P = col.pos[i], p = P.p;
       if (p !== pageNo) {
         const page = await doc.getPage(p), vp = page.getViewport({ scale });
         pageCanvas = document.createElement('canvas'); pageCanvas.width = Math.ceil(vp.width); pageCanvas.height = Math.ceil(vp.height);
         const ctx = pageCanvas.getContext('2d');
         await page.render({ canvasContext: ctx, canvas: pageCanvas, viewport: vp }).promise; pageNo = p;
       }
-      const card = document.createElement('canvas'); card.width = Math.round(g.cw * scale); card.height = Math.round(g.ch * scale);
-      const sx = (g.ox + cc * (g.cw + g.gap)) * scale, sy = (g.oy + rr * (g.ch + g.gap)) * scale;  // pdf y is from the bottom, canvas from the top
+      const card = document.createElement('canvas'); card.width = Math.round(P.cw * scale); card.height = Math.round(P.ch * scale);
+      const sx = P.x * scale, sy = (col.H - P.y - P.ch) * scale;  // pdf y is from the bottom, canvas from the top
       const cx = card.getContext('2d'); cx.fillStyle = '#fff'; cx.fillRect(0, 0, card.width, card.height);
       cx.drawImage(pageCanvas, sx, sy, card.width, card.height, 0, 0, card.width, card.height);
       const blob = await new Promise(r => card.toBlob(r, 'image/jpeg', 0.88));
