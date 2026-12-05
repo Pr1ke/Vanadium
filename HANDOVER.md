@@ -11,7 +11,9 @@ Features:
 - **Bestiary.** Monsters from *Draw Steel: Monsters* and any imported PDF, with filters and stat blocks.
 - **Encounter Builder.**
   - Calculates encounter strength (EV) and covers retainers and victories.
-  - Assigns coloured "stones", each colour used at most once, to tell creature groups apart.
+  - Every "+" in the monster list (and "Add to encounter" on a monster page) starts a new initiative group; an empty last group is filled first. Amounts only change with − / +. Moving a creature into a group that already has it adds to that count, so stone keys (`group|gid|k`) stay unique.
+  - Assigns coloured "stones", each colour used at most once, to tell creature groups apart. Per group, "Own colours" (default) or "One colour" (`g.shareStones`): the whole group, squads and captains included, shares one stone (a chip colour if it has minions).
+  - Notes (`ENC.notes`, markdown): shown rendered, Edit / double-click to change. Text pasted from a PDF is tidied by `tidyPastedText` (`src/print.js`): lines in CAPITALS become `###` headings, "•" bullets become list items with their wrapped lines joined, short "Label:" lines become bold. Notes print on their own page before the stat blocks (`mdWrite` into a `makeWriter({doc})`) and show on the encounter's page in a session.
   - Exports a PDF:
     - stat blocks coloured to match their stones
     - a note on scaling for fewer heroes
@@ -348,6 +350,7 @@ Goal: one codebase for several rule systems (Draw Steel now, D&D 5e from the SRD
   - `python tests/s5import_test.py [--folder DIR]`: the 5e JSON importer and 5e cards, on the invented fixture; with `--folder`, it also imports a real folder locally.
   - `python tests/cards_test.py [--shots DIR]`: "+ Create card" in both systems: editor preview, deck, re-edit, add again, PDF, reload, delete (needs a build).
   - `python tests/sessions_test.py`: folders in sessions, in both systems: adding into a folder, nesting, moving, reordering, folding, folder PDF, export contents, removing a folder (needs a build).
+  - `python tests/encounter_test.py [--shots DIR]`: Draw Steel encounter builder: a new group per add, amounts, moving, one colour per group, notes (paste tidying with `tests/fixtures/pdf_paste.txt`, invented text), PDF, session view (needs a build).
   - `python tests/pictures_test.py [--shots DIR]`: pictures in session pages in both systems: paste, drop, 🖼 Picture, preview, PDF, export, reload, cleanup (needs a build).
   - `python tests/beta_storage_test.py`: the `vanadium/` and `vanadiumBeta/` copies on one address keep separate browser storage (needs a build).
   - **`python tests/snapshot.py out.json --system srd5`** crawls another system, which is useful for catching JS errors.

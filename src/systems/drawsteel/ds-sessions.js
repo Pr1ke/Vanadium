@@ -36,6 +36,7 @@ const DS_SESSION = {
         return top + `<div class="sencsum"><span class="dlabel" style="color:${DCOL[M.diff]}">${M.diff}</span> <b>${M.ev} EV</b> vs encounter strength ${M.ES} · ${E.heroes} heroes, level ${M.L}, ${E.victories} Victories · worth ${M.worth} Victor${M.worth === 1 ? 'y' : 'ies'}</div>
       <div class="actrow"><button class="btn" id="d-open">Open in Encounter Builder</button><button class="btn ghost" id="d-repl">Replace with the builder’s current encounter</button></div>
       ${E.groups.map(g => `<div class="grp"><div class="grp-t"><b class="gname" style="border:0">${esc(g.name)}</b></div>${g.entries.map(e => { const m = MON[e.gid]; return m ? `<div class="ent"><div class="ent-n"><a class="lnk" data-go="monsters--${m.gid}">${e.n} × ${esc(m.name)}</a>${(() => { const S2 = ENC; ENC = E; const h = entStones(g, e, m); ENC = S2; return h; })()}<span>Lv ${m.level} ${esc(m.role)} · ${isMinion(m) ? esc(m.ev) : 'EV ' + esc(m.ev)} · Stamina ${esc((m.stats || {}).Stamina || '—')}</span></div></div>` : ''; }).join('')}</div>`).join('')}
+      ${(E.notes || '').trim() ? `<h3>Notes</h3><div class="rd mdview">${mdHtml(E.notes)}</div>` : ''}
       ${sc}`;
       },
       onRename: d => { if (d.enc) d.enc.name = d.title; },

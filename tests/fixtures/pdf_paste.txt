@@ -1,0 +1,23 @@
+CART
+The overturned cart is 1 square tall and gives cover
+to creatures next to it. It has 8 Stamina and turns
+into difficult terrain once destroyed.
+REED BEDS
+The reeds are tall and hide anyone standing in them.
+They burn quickly if set alight.
+TACTICS
+The bandits keep their distance and shoot. Once a
+hero reaches the cart, the leader calls a retreat
+toward the river.
+ENDING THE FIGHT
+See Calling It Off above.
+AFTER THE FIGHT
+Once the fight is over, the heroes can talk to the
+bandits who stayed behind.
+Asking the Bandits:
+•
+About the stolen bell: “Ask the boss, she
+sold it to someone in town before
+dawn. We only carried it.”
+If the heroes follow the river, go to The Mill.
+Otherwise, go to The Market.

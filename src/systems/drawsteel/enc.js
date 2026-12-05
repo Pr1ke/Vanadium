@@ -128,6 +128,11 @@ function assignStones(reroll) {
   const units = encUnits(); const byKey = Object.fromEntries(units.map(u => [u.key, u]));
   const old = reroll ? {} : (ENC.stones || {});
   const slots = []; const done = new Set();
+  for (const g of ENC.groups) {   // "One colour" groups: every creature and squad in it shares one stone colour
+    if (!g.shareStones) continue;
+    const gu = units.filter(u => u.g.id === g.id); if (!gu.length) continue;
+    gu.forEach(u => done.add(u.key)); slots.push({ keys: gu.map(u => u.key), chips: gu.some(u => u.minion) });
+  }
   for (const u of units) {
     if (done.has(u.key)) continue;
     if (u.minion) { const keys = [u.key]; if (u.captain) keys.push(u.captain); keys.forEach(k => done.add(k)); slots.push({ keys, chips: true }); }
@@ -152,7 +157,7 @@ function assignStones(reroll) {
     const free = avail.map(x => x.name).filter(n => !used.has(n));
     const noChip = shuffle(free.filter(n => !chipNames.includes(n))); // spend colours without chips first
     const c = noChip[0] || shuffle(free)[0];
-    if (c) { used.add(c); res[sl.keys[0]] = c; } else { overflow++; const c2 = avail[Math.floor(Math.random() * avail.length)]?.name || 'Grey'; res[sl.keys[0]] = c2 + '*'; }
+    if (c) { used.add(c); sl.keys.forEach(k => res[k] = c); } else { overflow++; const c2 = avail[Math.floor(Math.random() * avail.length)]?.name || 'Grey'; sl.keys.forEach(k => res[k] = c2 + '*'); }
   }
   ENC.stones = res; ENC.stoneOverflow = overflow;
   return { units, byKey };
@@ -201,6 +206,7 @@ function encounterPage() {
    ${STONES_ON && ENC.stoneOverflow ? `<div class="warn">Not enough stone colours for every creature: ${ENC.stoneOverflow} colour${ENC.stoneOverflow > 1 ? 's are' : ' is'} used twice (marked with a dot). Add colours under 🎲 Stones, or use fewer creatures.</div>` : ''}
    ${scalingHtml()}
    ${warns.length ? `<div class="encw"><b>Guidelines</b><ul>${warns.map(x => `<li>${x}</li>`).join('')}</ul></div>` : (M.ev ? `<div class="okb">This encounter follows the encounter-building guidelines.</div>` : '')}
+   ${encNotesHtml()}
    <p class="encnote">Rules from <i>Draw Steel: Monsters</i>, Step-by-Step Encounter Building. Each hero is worth ${M.heroES} (4 + 2 × level); every 2 Victories count as one more hero; minion EV is per four minions.</p>
   </div>
   <div class="enc-r" id="picker"><div class="pick-h"><div class="pick-top"><b>Add to encounter</b><button class="mbtn" id="closepick" style="color:var(--ink)">✕</button></div>
@@ -228,8 +234,31 @@ function encounterPage() {
   $('#openpick').onclick = () => { $('#picker').classList.add('on'); showScrim(() => $('#picker').classList.remove('on')); setTimeout(() => $('#pq').focus(), 50); };
   $('#closepick').onclick = () => { $('#picker').classList.remove('on'); hideScrim(); };
   $('#groups').onclick = groupClick; $('#groups').onchange = groupChange;
+  wireEncNotes();
   document.title = 'Encounter Builder — Vanadium';
   if (ENC.setup) setupDialog();
+}
+// notes: terrain, tactics, how the fight ends… (markdown). Shown rendered; Edit switches to the text box.
+let encNotesEdit = false;
+function encNotesHtml() {
+  const has = !!(ENC.notes || '').trim(), ed = encNotesEdit || !has;
+  return `<div class="encnotes"><div class="grp-h"><h2>Notes</h2><div><button class="btn ghost sm" id="encnotes-ed" ${has || encNotesEdit ? '' : 'hidden'}>${ed ? 'Done' : 'Edit'}</button></div></div>
+   ${ed ? `<textarea id="encnotes" rows="${has ? 12 : 3}" placeholder="Terrain, tactics, how the fight ends, what happens afterwards… Markdown works (### heading, **bold**, - list). Text pasted from a PDF is tidied up: lines in CAPITALS become headings and • bullets a list.">${esc(ENC.notes || '')}</textarea>`
+    : `<div class="rd mdview encnotes-v" title="Double-click to edit">${mdHtml(ENC.notes)}</div>`}</div>`;
+}
+function wireEncNotes() {
+  if ($('#encnotes-ed')) $('#encnotes-ed').onclick = () => { encNotesEdit = !(encNotesEdit || !(ENC.notes || '').trim()); encounterPage(); if (encNotesEdit) $('#encnotes')?.focus(); };
+  if ($('.encnotes-v')) $('.encnotes-v').ondblclick = e => { if (e.target.closest('a')) return; encNotesEdit = true; encounterPage(); $('#encnotes')?.focus(); };
+  const nt = $('#encnotes'); if (!nt) return;
+  const grow = () => { nt.style.height = 'auto'; nt.style.height = Math.min(nt.scrollHeight + 4, innerHeight * 0.75) + 'px'; };
+  grow();
+  nt.oninput = () => { ENC.notes = nt.value; encNotesEdit = true; saveEnc(); grow(); $('#encnotes-ed').hidden = false; };
+  nt.addEventListener('paste', e => {
+    const t = e.clipboardData && e.clipboardData.getData('text/plain'); if (!t) return;
+    const tidy = tidyPastedText(t); if (tidy === t.replace(/\r\n?/g, '\n')) return;
+    e.preventDefault();
+    if (!document.execCommand('insertText', false, tidy)) { nt.setRangeText(tidy, nt.selectionStart, nt.selectionEnd, 'end'); nt.dispatchEvent(new Event('input')); }
+  });
 }
 function entStones(g, e, m) {
   if (!STONES_ON || isObstacle(m) || !ENC.stones) return '';
@@ -243,7 +272,9 @@ const encLeads = key => { if (!_leadCache) { _leadCache = {}; encUnits().forEach
 function groupHtml(g, gi, M) {
   const gev = g.entries.reduce((s, e) => s + (MON[e.gid] ? entryEV(MON[e.gid], e.n) : 0), 0);
   const tone = !g.entries.length ? '' : gev < M.heroES ? 'low' : gev > 2 * M.heroES ? 'high' : 'ok';
-  return `<div class="grp" data-g="${gi}"><div class="grp-t"><input class="gname" data-gn="${gi}" value="${esc(g.name)}"><span class="gev ${tone}" title="Recommended ${M.heroES}–${2 * M.heroES} EV">${Math.round(gev * 100) / 100} EV</span><button class="ibtn" data-delg="${gi}" title="Remove group">✕</button></div>
+  const nUnits = g.entries.reduce((s, e) => { const m = MON[e.gid]; return s + (!m || isObstacle(m) ? 0 : isMinion(m) ? Math.ceil(e.n / 4) : e.n); }, 0);
+  const stSel = STONES_ON && (nUnits > 1 || g.shareStones) ? `<select class="gstone" data-gs="${gi}" title="Stone colours in this group"><option value="">Own colours</option><option value="1" ${g.shareStones ? 'selected' : ''}>One colour</option></select>` : '';
+  return `<div class="grp" data-g="${gi}"><div class="grp-t"><input class="gname" data-gn="${gi}" value="${esc(g.name)}">${stSel}<span class="gev ${tone}" title="Recommended ${M.heroES}–${2 * M.heroES} EV">${Math.round(gev * 100) / 100} EV</span><button class="ibtn" data-delg="${gi}" title="Remove group">✕</button></div>
    ${g.entries.length ? g.entries.map((e, ei) => { const m = MON[e.gid]; if (!m) return ''; const mn = isMinion(m);
     return `<div class="ent"><div class="ent-n"><a class="lnk" data-go="monsters--${m.gid}">${esc(m.name)}</a>${entStones(g, e, m)}<span>Lv ${m.level} ${esc(m.role)} · ${mn ? `${esc(m.ev)}` : `EV ${esc(m.ev)}`} · Stamina ${esc((m.stats || {}).Stamina || '—')}</span></div>
      <div class="step"><button data-dec="${gi}:${ei}">−</button><b>${e.n}</b><button data-inc="${gi}:${ei}">+</button></div>
@@ -265,10 +296,11 @@ function groupClick(e) {
 function groupChange(e) {
   const t = e.target;
   if (t.dataset.gn) { ENC.groups[+t.dataset.gn].name = t.value || 'Group'; saveEnc(); return; }
+  if (t.dataset.gs) { const g = ENC.groups[+t.dataset.gs]; if (t.value) g.shareStones = true; else delete g.shareStones; saveEnc(); encounterPage(); return; }
   if (t.dataset.mv) {
     const [gi, ei] = t.dataset.mv.split(':').map(Number); const en = ENC.groups[gi].entries.splice(ei, 1)[0];
     if (t.value === 'new') ENC.groups.push({ id: 'g' + Date.now().toString(36), name: 'Group ' + (ENC.groups.length + 1), entries: [en] });
-    else ENC.groups[+t.value].entries.push(en);
+    else { const to = ENC.groups[+t.value], same = to.entries.find(x => x.gid === en.gid); if (same) same.n += en.n; else to.entries.push(en); }
     saveEnc(); encounterPage();
   }
 }
@@ -286,14 +318,10 @@ function drawPicker() {
 function addToEncounter(gid, quiet) {
   const m = MON[gid]; if (!m) return;
   const n = isMinion(m) ? 4 : 1;
-  // add to last group that already has it, else last non-empty-or-first group
-  let g = ENC.groups.find(gg => gg.entries.some(e => e.gid === gid));
-  if (g) { const e = g.entries.find(x => x.gid === gid); e.n += n; }
-  else {
-    g = ENC.groups[ENC.groups.length - 1];
-    if (g.entries.length && (isMinion(m) || isSolo(m) || isObstacle(m))) { g = { id: 'g' + Date.now().toString(36), name: isObstacle(m) ? 'Terrain' : 'Group ' + (ENC.groups.length + 1), entries: [] }; ENC.groups.push(g); }
-    g.entries.push({ gid, n });
-  }
+  // every add starts a new initiative group (amounts change with − / +); an empty last group is filled first
+  let g = ENC.groups[ENC.groups.length - 1];
+  if (!g || g.entries.length) { g = { id: 'g' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), name: isObstacle(m) ? 'Terrain' : 'Group ' + (ENC.groups.length + 1), entries: [] }; ENC.groups.push(g); }
+  g.entries.push({ gid, n });
   saveEnc();
   if (location.hash.slice(1) === 'encounter') { const keep = $('#plist')?.scrollTop; const open = $('#picker')?.classList.contains('on'); encounterPage(); if (open) { $('#picker').classList.add('on'); showScrim(() => $('#picker').classList.remove('on')); } if ($('#plist')) $('#plist').scrollTop = keep || 0; }
   if (!quiet) toast(`Added ${n > 1 ? n + ' × ' : ''}${esc(m.name)} · ${encMath().ev} EV (${encMath().diff})`);
@@ -332,7 +360,7 @@ function setupDialog() {
     <div class="party dlgp"><label>Heroes<input type="number" id="dh" min="1" max="12" value="${ENC.heroes}" inputmode="numeric"></label><label>Hero level<input type="number" id="dl" min="1" max="10" value="${ENC.level}" inputmode="numeric"></label><label>Avg. Victories<input type="number" id="dv" min="0" max="30" value="${ENC.victories}" inputmode="numeric"></label><label>Retainers / NPC allies<input type="number" id="dr" min="0" max="6" value="${ENC.retainers || 0}" inputmode="numeric"></label></div>
     <div style="display:flex;justify-content:flex-end;gap:8px"><button class="btn" id="dok">Start building</button></div></div>`;
   document.body.appendChild(el);
-  setTimeout(() => $('#dh').select(), 50);
+  setTimeout(() => $('#dh')?.select(), 50);
   $('#dok').onclick = () => {
     ENC.heroes = Math.max(1, parseInt($('#dh').value) || 4); ENC.level = Math.max(1, Math.min(10, parseInt($('#dl').value) || 1));
     ENC.victories = Math.max(0, parseInt($('#dv').value) || 0); ENC.retainers = Math.max(0, parseInt($('#dr').value) || 0);
@@ -466,6 +494,8 @@ async function buildEncounterPdf(E) {
       }
       y -= 8;
     }
+    // ---- notes (markdown), on their own page
+    if ((ENC.notes || '').trim()) { const nw = await makeWriter(ENC.name, { doc }); nw.newPage(); nw.h('Notes', 1); await mdWrite(nw, ENC.notes); }
     // ---- stat block reference (card style) ----
     const seen = []; for (const g of live) for (const e of g.entries) if (MON[e.gid] && !seen.includes(e.gid)) seen.push(e.gid);
     const TR = await doc.embedFont(StandardFonts.TimesRoman), TB = await doc.embedFont(StandardFonts.TimesRomanBold), TI = await doc.embedFont(StandardFonts.TimesRomanItalic), TBI = await doc.embedFont(StandardFonts.TimesRomanBoldItalic);

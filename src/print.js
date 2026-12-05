@@ -201,6 +201,10 @@ async function mdPdfImage(w, b) {   // a picture on its own line, scaled to the 
 async function buildMarkdownPdf(title, src, sub) {
   const w = await makeWriter(title);
   w.newPage(); w.header(title, sub || 'Session notes');
+  await mdWrite(w, src);
+  return w.bytes();
+}
+async function mdWrite(w, src) {   // markdown into a writer at w.y
   for (const b of mdBlocks(src)) {
     if (b.t === 'h') w.h(strip(b.html), Math.max(1, b.lvl));
     else if (b.t === 'p') w.para(b.html, { size: 10 });
@@ -213,5 +217,32 @@ async function buildMarkdownPdf(title, src, sub) {
     else if (b.t === 'code') { b.text.split('\n').forEach(l => w.para(esc(l) || ' ', { size: 8.5, after: 0 })); w.y -= 4; }
     else if (b.t === 'table') w.table(b.head, b.rows, b.head.map(() => 1), { size: 8.5 });
   }
-  return w.bytes();
+}
+// Text copied out of a PDF comes with hard line breaks, headings in CAPITALS and "•" on a line of its own.
+// Turned into markdown: CAPITALS -> ### heading, bullets -> "- " with their wrapped lines joined, a short
+// "Label:" line -> bold. Text that already looks like markdown (headings, tables) is left alone.
+function tidyPastedText(s) {
+  s = String(s).replace(/\r\n?/g, '\n');
+  const L = s.split('\n');
+  if (L.length < 3 || L.some(l => /^\s*(#{1,6}\s|\||```)/.test(l))) return s;
+  const BUL = /^[•●▪◦‣]\s*/;
+  const caps = l => l.length <= 60 && /[A-Z]{2}/.test(l) && !/[a-z]/.test(l) && /^[A-Z0-9“"‘'(]/.test(l);
+  const label = l => l.length <= 60 && /:$/.test(l) && /^[A-Z“"]/.test(l);
+  const ends = l => /[.!?:;”"’)\]]$/.test(l);
+  const out = []; const last = () => out[out.length - 1];
+  for (let i = 0; i < L.length; i++) {
+    const ln = L[i].trim();
+    if (!ln) { if (out.length && last() !== '') out.push(''); continue; }
+    if (BUL.test(ln)) {
+      let t = ln.replace(BUL, '');
+      while ((!t || !ends(t)) && i + 1 < L.length) { const nx = L[i + 1].trim(); if (!nx || BUL.test(nx) || caps(nx)) break; t += (t ? ' ' : '') + nx; i++; }
+      if (t) out.push('- ' + t);
+      continue;
+    }
+    if (caps(ln)) { if (/^### /.test(last() || '')) out[out.length - 1] += ' ' + ln; else { if (out.length && last() !== '') out.push(''); out.push('### ' + ln); } continue; }
+    if (label(ln)) { if (out.length && last() !== '') out.push(''); out.push('**' + ln + '**'); continue; }
+    if (/^- /.test(last() || '')) out.push('');
+    out.push(ln);
+  }
+  return out.join('\n').replace(/\n{3,}/g, '\n\n').trim();
 }
