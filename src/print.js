@@ -128,12 +128,17 @@ async function runPdfJob(btn, label, fn) {
 }
 
 // ---------- markdown ----------
+// pictures: ![alt](vimg:<id>) for pasted ones (see VIMG in app.js), or ![alt](https://…)
+const mdImgSrc = u => /^vimg:/.test(u) ? (VIMG[u.slice(5)] || '') : /^https?:\/\//.test(u) ? u : '';
+const mdImgHtml = (alt, u) => { const src = mdImgSrc(u); return src ? `<img class="mdimg" src="${src}" alt="${alt}" loading="lazy">` : `<span class="mdimg-miss">🖼 ${/^vimg:/.test(u) ? 'Picture not on this device yet (it arrives with sync)' : 'Picture'}${alt && alt !== 'Picture' ? ': ' + alt : ''}</span>`; };
 function mdInline(s) {
   let t = esc(s);
+  const imgs = []; t = t.replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (_, a, u) => { imgs.push(mdImgHtml(a, u.replace(/&amp;/g, '&'))); return '\u0001' + (imgs.length - 1) + '\u0001'; });   // kept away from the bold/italic/link rules
   const codes = []; t = t.replace(/`([^`]+)`/g, (_, c) => { codes.push(c); return '\u0000' + (codes.length - 1) + '\u0000'; });
   t = t.replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/__(.+?)__/g, '<b>$1</b>').replace(/(^|[^*\w])\*(?!\s)(.+?)\*(?!\w)/g, '$1<i>$2</i>').replace(/(^|[^_\w])_(?!\s)(.+?)_(?!\w)/g, '$1<i>$2</i>');
   t = t.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_, a, u) => /^(https?:|#|mailto:)/.test(u) ? `<a href="${u}"${/^#/.test(u) ? '' : ' target="_blank" rel="noopener"'}>${a}</a>` : a);
   t = t.replace(/\u0000(\d+)\u0000/g, (_, i) => `<code>${codes[+i]}</code>`);
+  t = t.replace(/\u0001(\d+)\u0001/g, (_, i) => imgs[+i]);
   return t;
 }
 function mdBlocks(src) {
@@ -147,6 +152,7 @@ function mdBlocks(src) {
     if (/^\s*\d+[.)]\s*$/.test(ln)) { flush(); B.push({ t: 'ol', n: parseInt(ln), html: '', ind: 0 }); continue; }
     if ((m = ln.match(/^(#{1,6})\s+(.*)$/))) { flush(); B.push({ t: 'h', lvl: m[1].length, html: mdInline(m[2]), text: m[2] }); continue; }
     if (/^\s*(-{3,}|\*{3,}|_{3,})\s*$/.test(ln)) { flush(); B.push({ t: 'hr' }); continue; }
+    if ((m = ln.match(/^\s*!\[([^\]]*)\]\(([^)\s]+)\)\s*$/))) { flush(); B.push({ t: 'img', alt: m[1], src: m[2] }); continue; }
     if ((m = ln.match(/^>\s?(.*)$/))) { if (para) flush(); (quote = quote || []).push(m[1]); continue; }
     if ((m = ln.match(/^(\s*)[-*+]\s+\[([ xX])\]\s+(.*)$/))) { flush(); B.push({ t: 'check', done: m[2] !== ' ', html: mdInline(m[3]), ind: m[1].length >= 2 ? 1 : 0 }); continue; }
     if ((m = ln.match(/^(\s*)[-*+]\s+(.*)$/))) { flush(); B.push({ t: 'li', html: mdInline(m[2]), ind: m[1].length >= 2 ? 1 : 0 }); continue; }
@@ -170,11 +176,27 @@ function mdHtml(src) {
     else if (b.t === 'li' || b.t === 'ol') h += `<li${b.ind ? ' class="ind"' : ''}>${b.html}</li>`;
     else if (b.t === 'check') h += `<li class="chk${b.ind ? ' ind' : ''}"><span class="cbx ${b.done ? 'on' : ''}"></span>${b.html}</li>`;
     else if (b.t === 'hr') h += '<hr>';
+    else if (b.t === 'img') h += `<figure class="mdfig">${mdImgHtml(esc(b.alt), b.src)}</figure>`;
     else if (b.t === 'code') h += `<pre>${esc(b.text)}</pre>`;
     else if (b.t === 'table') h += `<div class="tblw"><table class="dt"><thead><tr>${b.head.map(c => `<th>${c}</th>`).join('')}</tr></thead><tbody>${b.rows.map(r => `<tr>${r.map(c => `<td>${c}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
   }
   close();
   return h;
+}
+async function mdPdfImage(w, b) {   // a picture on its own line, scaled to the page width (at most 60% of a page tall)
+  const src = mdImgSrc(b.src); let img = null;
+  try {
+    let bytes = null, type = '';
+    if (/^data:/.test(src)) { type = src.slice(5, src.indexOf(';')); const bin = atob(src.slice(src.indexOf(',') + 1)); bytes = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i); }
+    else if (src) { const r = await fetch(src); if (r.ok) { bytes = new Uint8Array(await r.arrayBuffer()); type = r.headers.get('content-type') || ''; } }
+    if (bytes) img = /png/.test(type) || (bytes[0] === 0x89 && bytes[1] === 0x50) ? await w.doc.embedPng(bytes) : /jpe?g/.test(type) || (bytes[0] === 0xFF && bytes[1] === 0xD8) ? await w.doc.embedJpg(bytes) : null;
+  } catch (e) { img = null; }
+  if (!img) { w.para(`<i>[Picture not available${b.alt && b.alt !== 'Picture' ? ': ' + esc(b.alt) : ''}]</i>`, { size: 8.5 }); return; }
+  const maxH = (w.H - 2 * w.MG - 30) * 0.6, k = Math.min(w.CW / img.width, maxH / img.height, 0.75);
+  const iw = img.width * k, ih = img.height * k;
+  w.ensure(ih + 10); w.y -= 4;
+  w.page.drawImage(img, { x: w.MG + (w.CW - iw) / 2, y: w.y - ih, width: iw, height: ih });
+  w.y -= ih + 8;
 }
 async function buildMarkdownPdf(title, src, sub) {
   const w = await makeWriter(title);
@@ -187,6 +209,7 @@ async function buildMarkdownPdf(title, src, sub) {
     else if (b.t === 'ol') w.bullet(b.html, { indent: b.ind * 14, mark: b.n + '.', size: 10 });
     else if (b.t === 'check') { w.ensure(14); w.cb(w.MG + 2 + b.ind * 14, w.y - 9.5, 8.5, b.done); w.flow(b.html, { size: 10, width: w.CW - 18 - b.ind * 14, x: w.MG + 16 + b.ind * 14 }); w.y -= 3; }
     else if (b.t === 'hr') { w.ensure(14); w.y -= 6; w.line(w.MG, w.y, w.MG + w.CW, w.y, 0.6); w.y -= 8; }
+    else if (b.t === 'img') await mdPdfImage(w, b);
     else if (b.t === 'code') { b.text.split('\n').forEach(l => w.para(esc(l) || ' ', { size: 8.5, after: 0 })); w.y -= 4; }
     else if (b.t === 'table') w.table(b.head, b.rows, b.head.map(() => 1), { size: 8.5 });
   }

@@ -211,7 +211,7 @@
     onChange(f) { listeners.add(f); return () => listeners.delete(f); },
     status() {
       return { enabled: !!key(), key: key(), status: key() ? S.status : 'off', error: S.error, info: S.info, progress: S.progress,
-        last: jget(K.last, 0), pending: jget(K.dirty, []).length, books: S.remotePacks ? Object.values(S.remotePacks).filter(r => !r.deleted).length : null,
+        last: jget(K.last, 0), pending: jget(K.dirty, []).length, books: S.remotePacks ? Object.entries(S.remotePacks).filter(([id, r]) => !r.deleted && !/^vimg-/.test(id)).length : null,
         https: location.protocol === 'https:' || /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname) };
     },
     validKey: k => /^[A-Za-z0-9_-]{43}$/.test(k || ''),

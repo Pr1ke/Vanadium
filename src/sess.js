@@ -87,12 +87,12 @@ function sessDocHtml(S, d) {
   const inside = new Set(isFolder(d) ? sessTree(S, d.id).map(([x]) => x.id) : []);
   const dests = sessTree(S).filter(([x]) => isFolder(x) && x.id !== d.id && !inside.has(x.id)), par = sessParent(S, d);
   const move = dests.length || par ? `<select id="d-move" title="Move to a folder" aria-label="Move to a folder"><option value="">${par ? 'Move to: top level' : 'Top level'}</option>${dests.map(([x, depth]) => `<option value="${x.id}" ${par === x.id ? 'selected' : ''}>${'  '.repeat(depth)}📁 ${esc(x.title)}</option>`).join('')}</select>` : '';
-  const top = `<div class="sdoc-top"><input id="d-title" class="encname" value="${esc(d.title)}" aria-label="Title"><div class="negtb">${move}${d.type === 'page' ? `<button class="btn ghost sm" id="d-edit">${sessEdit ? 'Done' : 'Edit'}</button>` : ''}<button class="btn ghost sm" id="d-pdf">PDF</button><button class="btn ghost sm danger" id="d-del">Remove</button></div></div><div class="kind">${sessKind(d.type).label}</div>`;
+  const top = `<div class="sdoc-top"><input id="d-title" class="encname" value="${esc(d.title)}" aria-label="Title"><div class="negtb">${move}${d.type === 'page' && sessEdit ? '<button class="btn ghost sm" id="d-img" title="Add a picture (you can also paste or drop one into the text)">🖼 Picture</button><input type="file" id="d-imgf" accept="image/*" multiple hidden>' : ''}${d.type === 'page' ? `<button class="btn ghost sm" id="d-edit">${sessEdit ? 'Done' : 'Edit'}</button>` : ''}<button class="btn ghost sm" id="d-pdf">PDF</button><button class="btn ghost sm danger" id="d-del">Remove</button></div></div><div class="kind">${sessKind(d.type).label}</div>`;
   if (isFolder(d)) return top + `<div class="soverview">${sessChildren(S, d.id).map(x => sessEntry(S, x)).join('') || '<div class="empty">This folder is empty.</div>'}</div>
     <p class="note">Anything you add while you’re in this folder goes into it (the Add buttons in the sidebar). To move something in or out, use the menu at the top of its page. The PDF button prints everything in the folder.</p>`;
   if (d.type === 'page') {
     if (sessEdit) return top + `<div class="mdedit"><textarea id="d-md" spellcheck="true">${esc(d.md || '')}</textarea><div class="rd mdprev" id="d-prev">${mdHtml(d.md)}</div></div>
-      <p class="note">Markdown: <code># Heading</code>, <code>**bold**</code>, <code>*italic*</code>, <code>- list</code>, <code>1. list</code>, <code>- [ ] checkbox</code>, <code>&gt; read-aloud</code>, <code>| tables |</code>, <code>---</code>, <code>[link](https://…)</code>.</p>`;
+      <p class="note">Markdown: <code># Heading</code>, <code>**bold**</code>, <code>*italic*</code>, <code>- list</code>, <code>1. list</code>, <code>- [ ] checkbox</code>, <code>&gt; read-aloud</code>, <code>| tables |</code>, <code>---</code>, <code>[link](https://…)</code>. <b>Pictures:</b> paste or drop them into the text, or use 🖼 Picture.</p>`;
     return top + `<div class="rd mdview">${mdHtml(d.md) || '<p class="note">Empty page. Click Edit to write.</p>'}</div>`;
   }
   const k = sessKind(d.type);
@@ -118,6 +118,22 @@ function wireSessDoc(S, d) {
   if ($('#d-edit')) $('#d-edit').onclick = () => { sessEdit = !sessEdit; sessionPage(S.id, d.id); if (sessEdit) setTimeout(() => $('#d-md')?.focus(), 30); };
   const ta = $('#d-md'); let tm;
   if (ta) ta.oninput = () => { d.md = ta.value; clearTimeout(tm); tm = setTimeout(() => { saveSessions(); $('#d-prev').innerHTML = mdHtml(d.md); }, 250); };
+  if (ta) {   // pictures: paste, drop or pick; each is stored once and the page gets ![Picture](vimg:<id>) where the cursor is
+    const addPics = async files => {
+      const pics = [...files].filter(f => /^image\//.test(f.type)); if (!pics.length) return;
+      toast(pics.length > 1 ? `Adding ${pics.length} pictures…` : 'Adding picture…', 1500);
+      for (const f of pics) {
+        let id; try { id = await sessSaveImage(f); } catch (e) { toast('Couldn’t add that picture: ' + esc(e.message || e)); continue; }
+        const a = ta.selectionStart, b = ta.selectionEnd, before = ta.value.slice(0, a);
+        ta.setRangeText(`${before && !before.endsWith('\n') ? '\n' : ''}![Picture](vimg:${id})\n`, a, b, 'end');
+      }
+      d.md = ta.value; saveSessions(); $('#d-prev').innerHTML = mdHtml(d.md); ta.focus();
+    };
+    ta.addEventListener('paste', e => { const fs = [...(e.clipboardData?.files || [])]; if (fs.some(f => /^image\//.test(f.type))) { e.preventDefault(); addPics(fs); } });
+    ta.addEventListener('dragover', e => { if ([...(e.dataTransfer?.items || [])].some(i => i.kind === 'file')) e.preventDefault(); });
+    ta.addEventListener('drop', e => { const fs = [...(e.dataTransfer?.files || [])]; if (fs.some(f => /^image\//.test(f.type))) { e.preventDefault(); addPics(fs); } });
+    if ($('#d-img')) { $('#d-img').onclick = () => $('#d-imgf').click(); $('#d-imgf').onchange = e => { addPics(e.target.files); e.target.value = ''; }; }
+  }
   if (k.wire) k.wire(S, d);
 }
 function pickerSheet(title, items, onPick) { // items: [{id, name, sub, group}]
@@ -170,4 +186,32 @@ async function exportSession(S, btn) {
     const out = await mergePdfs([cover, ...parts.map(x => x[1])], S.name);
     await deliverFile(pdfFileName(S.name, 'session'), new Blob([out], { type: 'application/pdf' }));
   });
+}
+
+// ---- pictures in pages ----
+// Shrunk to at most 1600 px and saved as JPEG (small, and PDFs can embed it), white behind transparent parts.
+async function sessSaveImage(file) {
+  const bmp = await createImageBitmap(file);
+  const k = Math.min(1, 1600 / Math.max(bmp.width, bmp.height)), c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(bmp.width * k)); c.height = Math.max(1, Math.round(bmp.height * k));
+  const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(bmp, 0, 0, c.width, c.height);
+  const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.85));
+  const data = await new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = () => rej(fr.error); fr.readAsDataURL(blob); });
+  const id = 'vimg-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8), t = Date.now();
+  VIMG[id] = data; VIMG_T[id] = t;
+  try { await IDB.put({ id, vimg: true, title: 'Picture', data, w: c.width, h: c.height, t }); if (window.VSync) VSync.packsChanged(); }
+  catch (e) { toast('This browser can’t store pictures: it will be gone after a reload.'); }
+  return id;
+}
+// Pictures no page refers to any more (in any system's sessions, so the whole of localStorage is searched) are deleted
+// after a week; the wait covers undo, and pages still on their way from another device.
+async function sessImgSweep() {
+  const ids = Object.keys(VIMG); if (!ids.length) return;
+  let all = ''; try { for (let i = 0; i < localStorage.length; i++) all += localStorage.getItem(localStorage.key(i)) || ''; } catch (e) { return; }
+  const old = Date.now() - 7 * 864e5;
+  for (const id of ids) if ((VIMG_T[id] || 0) < old && !all.includes('vimg:' + id)) {
+    delete VIMG[id]; delete VIMG_T[id];
+    try { await IDB.del(id); } catch (e) { }
+    if (window.VSync) VSync.packDeleted(id);
+  }
 }

@@ -77,7 +77,11 @@ const SYSTEMS = {};
 let SYS = null;
 function registerSystem(s) { SYSTEMS[s.id] = s; if (s.id === ACTIVE_SYSTEM) SYS = s; }
 // imported books carry the system they were imported under; untagged ones predate that and are the legacy system's
-const packBelongs = p => (p.system || LEGACY_SYSTEM) === SYS.id;
+const packBelongs = p => !p.vimg && (p.system || LEGACY_SYSTEM) === SYS.id;
+// Pictures pasted into session pages live next to imported books in IndexedDB ({id:'vimg-…', vimg:true, data:'data:image/jpeg;…'}),
+// so book sync carries them to other devices. Pages refer to them as ![alt](vimg:<id>); VIMG holds them in memory.
+const VIMG = {}, VIMG_T = {};
+const isVimgId = id => /^vimg-/.test(String(id || ''));
 
 // ---------- data loading ----------
 const DATA_V = 'b8e0291b8f';
@@ -216,16 +220,18 @@ async function boot() {
   initUpdateCheck();
   // packs in the background
   const loads = (SYS.builtin || []).map(b => getJSON(b.file).then(p => { p.builtin = true; p.title = b.title; p.kind = b.kind; p.id = b.id; addPack(p); }).catch(e => console.warn('pack', b.id, e)));
-  const user = IDB.all().then(list => list.filter(packBelongs).forEach(p => { p.builtin = false; addPack(p); }));
+  const user = IDB.all().then(list => { list.filter(p => p.vimg).forEach(p => { VIMG[p.id] = p.data; VIMG_T[p.id] = p.t || 0; }); list.filter(packBelongs).forEach(p => { p.builtin = false; addPack(p); }); });
   await Promise.all([...loads, user]);
+  setTimeout(() => { try { sessImgSweep(); } catch (e) { } }, 4000);
   buildIndex(); buildMenu();
   const h = location.hash.slice(1);
   if (new RegExp('^(' + ['book', 'library', 'import', 'pinned', 'session', ...(SYS.packRoutes || [])].join('|') + ')').test(h) || !h) route();
   // sync (sync.js): books arriving from / removed on other devices
   const onBooks = /^(library|book|monsters|sync)/;
   if (window.VSync) VSync.appReady({
-    added(p) { if (!packBelongs(p)) return; p.builtin = false; addPack(p); buildIndex(); buildMenu(); toast('Synced “' + esc(p.title) + '” from another device'); if (onBooks.test(location.hash.slice(1))) route(); },
-    removed(id) { if (!PK[id]) return; removePack(id); buildIndex(); buildMenu(); if (onBooks.test(location.hash.slice(1))) route(); }
+    added(p) { if (p.vimg) { VIMG[p.id] = p.data; VIMG_T[p.id] = p.t || 0; if (/^session--/.test(location.hash.slice(1))) route(); return; }
+      if (!packBelongs(p)) return; p.builtin = false; addPack(p); buildIndex(); buildMenu(); toast('Synced “' + esc(p.title) + '” from another device'); if (onBooks.test(location.hash.slice(1))) route(); },
+    removed(id) { if (VIMG[id]) { delete VIMG[id]; delete VIMG_T[id]; return; } if (!PK[id]) return; removePack(id); buildIndex(); buildMenu(); if (onBooks.test(location.hash.slice(1))) route(); }
   });
 }
 
@@ -1176,7 +1182,7 @@ function classIndex() {
 window.__stSave = (name, blob) => deliverFile(name, blob);
 window.__stGotoPage = pg => gotoPage(String(pg));
 function respitePage() {
-  $('#main').innerHTML = `<div class="resp"><div class="resp-bar"><b>Respite &amp; Downtime</b><span class="sp"></span><span class="rlinks">Rules: <a href="#book--heroes--the-basics--respite">Respite</a> · <a href="#book--heroes--downtime-projects">Downtime projects</a> · <a href="#book--heroes--rewards--renown">Renown &amp; followers</a></span></div><iframe id="respframe" src="respite.html?v=813ccc80da" title="Respite: a Draw Steel downtime companion"></iframe></div>`;
+  $('#main').innerHTML = `<div class="resp"><div class="resp-bar"><b>Respite &amp; Downtime</b><span class="sp"></span><span class="rlinks">Rules: <a href="#book--heroes--the-basics--respite">Respite</a> · <a href="#book--heroes--downtime-projects">Downtime projects</a> · <a href="#book--heroes--rewards--renown">Renown &amp; followers</a></span></div><iframe id="respframe" src="respite.html?v=457e03f76c" title="Respite: a Draw Steel downtime companion"></iframe></div>`;
   document.title = 'Respite — Vanadium';
 }
 
@@ -4434,12 +4440,17 @@ async function runPdfJob(btn, label, fn) {
 }
 
 // ---------- markdown ----------
+// pictures: ![alt](vimg:<id>) for pasted ones (see VIMG in app.js), or ![alt](https://…)
+const mdImgSrc = u => /^vimg:/.test(u) ? (VIMG[u.slice(5)] || '') : /^https?:\/\//.test(u) ? u : '';
+const mdImgHtml = (alt, u) => { const src = mdImgSrc(u); return src ? `<img class="mdimg" src="${src}" alt="${alt}" loading="lazy">` : `<span class="mdimg-miss">🖼 ${/^vimg:/.test(u) ? 'Picture not on this device yet (it arrives with sync)' : 'Picture'}${alt && alt !== 'Picture' ? ': ' + alt : ''}</span>`; };
 function mdInline(s) {
   let t = esc(s);
+  const imgs = []; t = t.replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (_, a, u) => { imgs.push(mdImgHtml(a, u.replace(/&amp;/g, '&'))); return '\u0001' + (imgs.length - 1) + '\u0001'; });   // kept away from the bold/italic/link rules
   const codes = []; t = t.replace(/`([^`]+)`/g, (_, c) => { codes.push(c); return '\u0000' + (codes.length - 1) + '\u0000'; });
   t = t.replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/__(.+?)__/g, '<b>$1</b>').replace(/(^|[^*\w])\*(?!\s)(.+?)\*(?!\w)/g, '$1<i>$2</i>').replace(/(^|[^_\w])_(?!\s)(.+?)_(?!\w)/g, '$1<i>$2</i>');
   t = t.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_, a, u) => /^(https?:|#|mailto:)/.test(u) ? `<a href="${u}"${/^#/.test(u) ? '' : ' target="_blank" rel="noopener"'}>${a}</a>` : a);
   t = t.replace(/\u0000(\d+)\u0000/g, (_, i) => `<code>${codes[+i]}</code>`);
+  t = t.replace(/\u0001(\d+)\u0001/g, (_, i) => imgs[+i]);
   return t;
 }
 function mdBlocks(src) {
@@ -4453,6 +4464,7 @@ function mdBlocks(src) {
     if (/^\s*\d+[.)]\s*$/.test(ln)) { flush(); B.push({ t: 'ol', n: parseInt(ln), html: '', ind: 0 }); continue; }
     if ((m = ln.match(/^(#{1,6})\s+(.*)$/))) { flush(); B.push({ t: 'h', lvl: m[1].length, html: mdInline(m[2]), text: m[2] }); continue; }
     if (/^\s*(-{3,}|\*{3,}|_{3,})\s*$/.test(ln)) { flush(); B.push({ t: 'hr' }); continue; }
+    if ((m = ln.match(/^\s*!\[([^\]]*)\]\(([^)\s]+)\)\s*$/))) { flush(); B.push({ t: 'img', alt: m[1], src: m[2] }); continue; }
     if ((m = ln.match(/^>\s?(.*)$/))) { if (para) flush(); (quote = quote || []).push(m[1]); continue; }
     if ((m = ln.match(/^(\s*)[-*+]\s+\[([ xX])\]\s+(.*)$/))) { flush(); B.push({ t: 'check', done: m[2] !== ' ', html: mdInline(m[3]), ind: m[1].length >= 2 ? 1 : 0 }); continue; }
     if ((m = ln.match(/^(\s*)[-*+]\s+(.*)$/))) { flush(); B.push({ t: 'li', html: mdInline(m[2]), ind: m[1].length >= 2 ? 1 : 0 }); continue; }
@@ -4476,11 +4488,27 @@ function mdHtml(src) {
     else if (b.t === 'li' || b.t === 'ol') h += `<li${b.ind ? ' class="ind"' : ''}>${b.html}</li>`;
     else if (b.t === 'check') h += `<li class="chk${b.ind ? ' ind' : ''}"><span class="cbx ${b.done ? 'on' : ''}"></span>${b.html}</li>`;
     else if (b.t === 'hr') h += '<hr>';
+    else if (b.t === 'img') h += `<figure class="mdfig">${mdImgHtml(esc(b.alt), b.src)}</figure>`;
     else if (b.t === 'code') h += `<pre>${esc(b.text)}</pre>`;
     else if (b.t === 'table') h += `<div class="tblw"><table class="dt"><thead><tr>${b.head.map(c => `<th>${c}</th>`).join('')}</tr></thead><tbody>${b.rows.map(r => `<tr>${r.map(c => `<td>${c}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
   }
   close();
   return h;
+}
+async function mdPdfImage(w, b) {   // a picture on its own line, scaled to the page width (at most 60% of a page tall)
+  const src = mdImgSrc(b.src); let img = null;
+  try {
+    let bytes = null, type = '';
+    if (/^data:/.test(src)) { type = src.slice(5, src.indexOf(';')); const bin = atob(src.slice(src.indexOf(',') + 1)); bytes = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i); }
+    else if (src) { const r = await fetch(src); if (r.ok) { bytes = new Uint8Array(await r.arrayBuffer()); type = r.headers.get('content-type') || ''; } }
+    if (bytes) img = /png/.test(type) || (bytes[0] === 0x89 && bytes[1] === 0x50) ? await w.doc.embedPng(bytes) : /jpe?g/.test(type) || (bytes[0] === 0xFF && bytes[1] === 0xD8) ? await w.doc.embedJpg(bytes) : null;
+  } catch (e) { img = null; }
+  if (!img) { w.para(`<i>[Picture not available${b.alt && b.alt !== 'Picture' ? ': ' + esc(b.alt) : ''}]</i>`, { size: 8.5 }); return; }
+  const maxH = (w.H - 2 * w.MG - 30) * 0.6, k = Math.min(w.CW / img.width, maxH / img.height, 0.75);
+  const iw = img.width * k, ih = img.height * k;
+  w.ensure(ih + 10); w.y -= 4;
+  w.page.drawImage(img, { x: w.MG + (w.CW - iw) / 2, y: w.y - ih, width: iw, height: ih });
+  w.y -= ih + 8;
 }
 async function buildMarkdownPdf(title, src, sub) {
   const w = await makeWriter(title);
@@ -4493,6 +4521,7 @@ async function buildMarkdownPdf(title, src, sub) {
     else if (b.t === 'ol') w.bullet(b.html, { indent: b.ind * 14, mark: b.n + '.', size: 10 });
     else if (b.t === 'check') { w.ensure(14); w.cb(w.MG + 2 + b.ind * 14, w.y - 9.5, 8.5, b.done); w.flow(b.html, { size: 10, width: w.CW - 18 - b.ind * 14, x: w.MG + 16 + b.ind * 14 }); w.y -= 3; }
     else if (b.t === 'hr') { w.ensure(14); w.y -= 6; w.line(w.MG, w.y, w.MG + w.CW, w.y, 0.6); w.y -= 8; }
+    else if (b.t === 'img') await mdPdfImage(w, b);
     else if (b.t === 'code') { b.text.split('\n').forEach(l => w.para(esc(l) || ' ', { size: 8.5, after: 0 })); w.y -= 4; }
     else if (b.t === 'table') w.table(b.head, b.rows, b.head.map(() => 1), { size: 8.5 });
   }
@@ -4588,12 +4617,12 @@ function sessDocHtml(S, d) {
   const inside = new Set(isFolder(d) ? sessTree(S, d.id).map(([x]) => x.id) : []);
   const dests = sessTree(S).filter(([x]) => isFolder(x) && x.id !== d.id && !inside.has(x.id)), par = sessParent(S, d);
   const move = dests.length || par ? `<select id="d-move" title="Move to a folder" aria-label="Move to a folder"><option value="">${par ? 'Move to: top level' : 'Top level'}</option>${dests.map(([x, depth]) => `<option value="${x.id}" ${par === x.id ? 'selected' : ''}>${'  '.repeat(depth)}📁 ${esc(x.title)}</option>`).join('')}</select>` : '';
-  const top = `<div class="sdoc-top"><input id="d-title" class="encname" value="${esc(d.title)}" aria-label="Title"><div class="negtb">${move}${d.type === 'page' ? `<button class="btn ghost sm" id="d-edit">${sessEdit ? 'Done' : 'Edit'}</button>` : ''}<button class="btn ghost sm" id="d-pdf">PDF</button><button class="btn ghost sm danger" id="d-del">Remove</button></div></div><div class="kind">${sessKind(d.type).label}</div>`;
+  const top = `<div class="sdoc-top"><input id="d-title" class="encname" value="${esc(d.title)}" aria-label="Title"><div class="negtb">${move}${d.type === 'page' && sessEdit ? '<button class="btn ghost sm" id="d-img" title="Add a picture (you can also paste or drop one into the text)">🖼 Picture</button><input type="file" id="d-imgf" accept="image/*" multiple hidden>' : ''}${d.type === 'page' ? `<button class="btn ghost sm" id="d-edit">${sessEdit ? 'Done' : 'Edit'}</button>` : ''}<button class="btn ghost sm" id="d-pdf">PDF</button><button class="btn ghost sm danger" id="d-del">Remove</button></div></div><div class="kind">${sessKind(d.type).label}</div>`;
   if (isFolder(d)) return top + `<div class="soverview">${sessChildren(S, d.id).map(x => sessEntry(S, x)).join('') || '<div class="empty">This folder is empty.</div>'}</div>
     <p class="note">Anything you add while you’re in this folder goes into it (the Add buttons in the sidebar). To move something in or out, use the menu at the top of its page. The PDF button prints everything in the folder.</p>`;
   if (d.type === 'page') {
     if (sessEdit) return top + `<div class="mdedit"><textarea id="d-md" spellcheck="true">${esc(d.md || '')}</textarea><div class="rd mdprev" id="d-prev">${mdHtml(d.md)}</div></div>
-      <p class="note">Markdown: <code># Heading</code>, <code>**bold**</code>, <code>*italic*</code>, <code>- list</code>, <code>1. list</code>, <code>- [ ] checkbox</code>, <code>&gt; read-aloud</code>, <code>| tables |</code>, <code>---</code>, <code>[link](https://…)</code>.</p>`;
+      <p class="note">Markdown: <code># Heading</code>, <code>**bold**</code>, <code>*italic*</code>, <code>- list</code>, <code>1. list</code>, <code>- [ ] checkbox</code>, <code>&gt; read-aloud</code>, <code>| tables |</code>, <code>---</code>, <code>[link](https://…)</code>. <b>Pictures:</b> paste or drop them into the text, or use 🖼 Picture.</p>`;
     return top + `<div class="rd mdview">${mdHtml(d.md) || '<p class="note">Empty page. Click Edit to write.</p>'}</div>`;
   }
   const k = sessKind(d.type);
@@ -4619,6 +4648,22 @@ function wireSessDoc(S, d) {
   if ($('#d-edit')) $('#d-edit').onclick = () => { sessEdit = !sessEdit; sessionPage(S.id, d.id); if (sessEdit) setTimeout(() => $('#d-md')?.focus(), 30); };
   const ta = $('#d-md'); let tm;
   if (ta) ta.oninput = () => { d.md = ta.value; clearTimeout(tm); tm = setTimeout(() => { saveSessions(); $('#d-prev').innerHTML = mdHtml(d.md); }, 250); };
+  if (ta) {   // pictures: paste, drop or pick; each is stored once and the page gets ![Picture](vimg:<id>) where the cursor is
+    const addPics = async files => {
+      const pics = [...files].filter(f => /^image\//.test(f.type)); if (!pics.length) return;
+      toast(pics.length > 1 ? `Adding ${pics.length} pictures…` : 'Adding picture…', 1500);
+      for (const f of pics) {
+        let id; try { id = await sessSaveImage(f); } catch (e) { toast('Couldn’t add that picture: ' + esc(e.message || e)); continue; }
+        const a = ta.selectionStart, b = ta.selectionEnd, before = ta.value.slice(0, a);
+        ta.setRangeText(`${before && !before.endsWith('\n') ? '\n' : ''}![Picture](vimg:${id})\n`, a, b, 'end');
+      }
+      d.md = ta.value; saveSessions(); $('#d-prev').innerHTML = mdHtml(d.md); ta.focus();
+    };
+    ta.addEventListener('paste', e => { const fs = [...(e.clipboardData?.files || [])]; if (fs.some(f => /^image\//.test(f.type))) { e.preventDefault(); addPics(fs); } });
+    ta.addEventListener('dragover', e => { if ([...(e.dataTransfer?.items || [])].some(i => i.kind === 'file')) e.preventDefault(); });
+    ta.addEventListener('drop', e => { const fs = [...(e.dataTransfer?.files || [])]; if (fs.some(f => /^image\//.test(f.type))) { e.preventDefault(); addPics(fs); } });
+    if ($('#d-img')) { $('#d-img').onclick = () => $('#d-imgf').click(); $('#d-imgf').onchange = e => { addPics(e.target.files); e.target.value = ''; }; }
+  }
   if (k.wire) k.wire(S, d);
 }
 function pickerSheet(title, items, onPick) { // items: [{id, name, sub, group}]
@@ -4671,6 +4716,34 @@ async function exportSession(S, btn) {
     const out = await mergePdfs([cover, ...parts.map(x => x[1])], S.name);
     await deliverFile(pdfFileName(S.name, 'session'), new Blob([out], { type: 'application/pdf' }));
   });
+}
+
+// ---- pictures in pages ----
+// Shrunk to at most 1600 px and saved as JPEG (small, and PDFs can embed it), white behind transparent parts.
+async function sessSaveImage(file) {
+  const bmp = await createImageBitmap(file);
+  const k = Math.min(1, 1600 / Math.max(bmp.width, bmp.height)), c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(bmp.width * k)); c.height = Math.max(1, Math.round(bmp.height * k));
+  const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(bmp, 0, 0, c.width, c.height);
+  const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.85));
+  const data = await new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = () => rej(fr.error); fr.readAsDataURL(blob); });
+  const id = 'vimg-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8), t = Date.now();
+  VIMG[id] = data; VIMG_T[id] = t;
+  try { await IDB.put({ id, vimg: true, title: 'Picture', data, w: c.width, h: c.height, t }); if (window.VSync) VSync.packsChanged(); }
+  catch (e) { toast('This browser can’t store pictures: it will be gone after a reload.'); }
+  return id;
+}
+// Pictures no page refers to any more (in any system's sessions, so the whole of localStorage is searched) are deleted
+// after a week; the wait covers undo, and pages still on their way from another device.
+async function sessImgSweep() {
+  const ids = Object.keys(VIMG); if (!ids.length) return;
+  let all = ''; try { for (let i = 0; i < localStorage.length; i++) all += localStorage.getItem(localStorage.key(i)) || ''; } catch (e) { return; }
+  const old = Date.now() - 7 * 864e5;
+  for (const id of ids) if ((VIMG_T[id] || 0) < old && !all.includes('vimg:' + id)) {
+    delete VIMG[id]; delete VIMG_T[id];
+    try { await IDB.del(id); } catch (e) { }
+    if (window.VSync) VSync.packDeleted(id);
+  }
 }
 
 
@@ -5134,7 +5207,7 @@ async function buildCardsPdf(opt = {}) {
 // ---- QR codes → public card JPGs (uploaded through sync.php, served by card.php) ----
 let qrLoad = null;
 function loadQr() {  // lib/qrcode.js: qrcode-generator 1.4.4 (MIT), defines window.qrcode
-  return qrLoad || (qrLoad = new Promise((res, rej) => { if (window.qrcode) return res(); const s = document.createElement('script'); s.src = 'lib/qrcode.js?v=813ccc80da'; s.onload = res; s.onerror = () => { qrLoad = null; rej(new Error('could not load the QR code library')); }; document.head.appendChild(s); }));
+  return qrLoad || (qrLoad = new Promise((res, rej) => { if (window.qrcode) return res(); const s = document.createElement('script'); s.src = 'lib/qrcode.js?v=457e03f76c'; s.onload = res; s.onerror = () => { qrLoad = null; rej(new Error('could not load the QR code library')); }; document.head.appendChild(s); }));
 }
 // 22-char id from the key's private salt + what the face looks like: stable, but unguessable
 async function cardImageId(salt, content) {

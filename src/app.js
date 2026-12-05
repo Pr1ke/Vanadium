@@ -77,7 +77,11 @@ const SYSTEMS = {};
 let SYS = null;
 function registerSystem(s) { SYSTEMS[s.id] = s; if (s.id === ACTIVE_SYSTEM) SYS = s; }
 // imported books carry the system they were imported under; untagged ones predate that and are the legacy system's
-const packBelongs = p => (p.system || LEGACY_SYSTEM) === SYS.id;
+const packBelongs = p => !p.vimg && (p.system || LEGACY_SYSTEM) === SYS.id;
+// Pictures pasted into session pages live next to imported books in IndexedDB ({id:'vimg-…', vimg:true, data:'data:image/jpeg;…'}),
+// so book sync carries them to other devices. Pages refer to them as ![alt](vimg:<id>); VIMG holds them in memory.
+const VIMG = {}, VIMG_T = {};
+const isVimgId = id => /^vimg-/.test(String(id || ''));
 
 // ---------- data loading ----------
 const DATA_V = '__DATAV__';
@@ -216,16 +220,18 @@ async function boot() {
   initUpdateCheck();
   // packs in the background
   const loads = (SYS.builtin || []).map(b => getJSON(b.file).then(p => { p.builtin = true; p.title = b.title; p.kind = b.kind; p.id = b.id; addPack(p); }).catch(e => console.warn('pack', b.id, e)));
-  const user = IDB.all().then(list => list.filter(packBelongs).forEach(p => { p.builtin = false; addPack(p); }));
+  const user = IDB.all().then(list => { list.filter(p => p.vimg).forEach(p => { VIMG[p.id] = p.data; VIMG_T[p.id] = p.t || 0; }); list.filter(packBelongs).forEach(p => { p.builtin = false; addPack(p); }); });
   await Promise.all([...loads, user]);
+  setTimeout(() => { try { sessImgSweep(); } catch (e) { } }, 4000);
   buildIndex(); buildMenu();
   const h = location.hash.slice(1);
   if (new RegExp('^(' + ['book', 'library', 'import', 'pinned', 'session', ...(SYS.packRoutes || [])].join('|') + ')').test(h) || !h) route();
   // sync (sync.js): books arriving from / removed on other devices
   const onBooks = /^(library|book|monsters|sync)/;
   if (window.VSync) VSync.appReady({
-    added(p) { if (!packBelongs(p)) return; p.builtin = false; addPack(p); buildIndex(); buildMenu(); toast('Synced “' + esc(p.title) + '” from another device'); if (onBooks.test(location.hash.slice(1))) route(); },
-    removed(id) { if (!PK[id]) return; removePack(id); buildIndex(); buildMenu(); if (onBooks.test(location.hash.slice(1))) route(); }
+    added(p) { if (p.vimg) { VIMG[p.id] = p.data; VIMG_T[p.id] = p.t || 0; if (/^session--/.test(location.hash.slice(1))) route(); return; }
+      if (!packBelongs(p)) return; p.builtin = false; addPack(p); buildIndex(); buildMenu(); toast('Synced “' + esc(p.title) + '” from another device'); if (onBooks.test(location.hash.slice(1))) route(); },
+    removed(id) { if (VIMG[id]) { delete VIMG[id]; delete VIMG_T[id]; return; } if (!PK[id]) return; removePack(id); buildIndex(); buildMenu(); if (onBooks.test(location.hash.slice(1))) route(); }
   });
 }
 

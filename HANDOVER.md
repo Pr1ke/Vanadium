@@ -18,7 +18,7 @@ Features:
     - a player handout with a damage tracker that has big write-in boxes
 - **Negotiation Tracker and Montage Tests.** Step-by-step runners, PDF export, and "delves and dastards" content when a book providing it is imported.
 - **Respite & Downtime.** `site/respite.html`, embedded in the app. Its theme stays in sync with the main app.
-- **Sessions.** One folder per game night. Markdown notes, read-aloud text and linked encounters, montages and negotiations, plus a "print this session" export (merged PDF). Inside a session, folders (nestable) group items, e.g. a folder "This town" with its lore pages and encounters. Works the same in every system.
+- **Sessions.** One folder per game night. Markdown notes (with pasted pictures), read-aloud text and linked encounters, montages and negotiations, plus a "print this session" export (merged PDF). Inside a session, folders (nestable) group items, e.g. a folder "This town" with its lore pages and encounters. Works the same in every system.
 - **Cards.**
   - Treasure, quest, follower and retainer cards in four styles.
   - Customisation: colours, watermark, icon on the back, custom text.
@@ -288,6 +288,12 @@ Goal: one codebase for several rule systems (Draw Steel now, D&D 5e from the SRD
   - Removing a folder never deletes its contents: they move up one level. A folder's PDF merges everything inside it; the session export prints items in tree order, with folder names as headings in the contents.
   - System item kinds (`SYS.session.kinds`) need nothing new: `sessAdd` sets `parent` in the `add` callback they already call.
   - **Tests:** `tests/sessions_test.py` runs 21 checks per system (Draw Steel and 5e).
+- **Pictures in session pages (core, `src/sess.js`, `src/print.js`, both systems):**
+  - While editing a page, paste a picture (Ctrl+V), drop it on the text, or use 🖼 Picture (`#d-img` → hidden `#d-imgf`). `sessSaveImage` shrinks it to at most 1600 px, flattens it onto white and stores a JPEG (quality 0.85) as a data URL, then inserts `![Picture](vimg:<id>)` at the cursor. The page text only holds the id, so pages stay small.
+  - Storage: an entry `{id: 'vimg-…', vimg: true, data, w, h, t}` in the IndexedDB `packs` store, kept in memory as `VIMG[id]`. Living in `packs` means book sync carries pictures to other devices with no new server code; `packBelongs` ignores `vimg` entries so they are never treated as books, and the sync status count skips `vimg-` ids. Until a picture arrives on a device, the page shows "Picture not on this device yet".
+  - Cleanup: `sessImgSweep` runs 4 s after start and removes pictures older than 7 days that no localStorage value mentions (`vimg:<id>`), on this device and in sync. The 7 days protect pictures whose page text hasn't synced in yet.
+  - Markdown: `![alt](vimg:id)` or `![alt](https://…)`. A picture alone on a line is a block (`<figure class="mdfig">`), otherwise inline. In PDFs (`mdPdfImage`) pictures are embedded at up to the text width and 60 % of the page height; one that can't be loaded (e.g. a web picture the site won't hand out) prints "[Picture not available: alt]".
+  - **Tests:** `tests/pictures_test.py` runs 15 checks per system: paste, drop, picker, shrinking, preview, web and missing pictures, page PDF, session export, reload, cleanup, not listed as books.
 
 **Adding a system:**
 1. Create `src/systems/<id>/<id>.js` that calls `registerSystem` with at least `id`, `name`, `data`, `init`, `corePack`, `lists`, `menu`, `home`, `browse`, `renderMonster` and `pdfNotice`.
@@ -342,6 +348,7 @@ Goal: one codebase for several rule systems (Draw Steel now, D&D 5e from the SRD
   - `python tests/s5import_test.py [--folder DIR]`: the 5e JSON importer and 5e cards, on the invented fixture; with `--folder`, it also imports a real folder locally.
   - `python tests/cards_test.py [--shots DIR]`: "+ Create card" in both systems: editor preview, deck, re-edit, add again, PDF, reload, delete (needs a build).
   - `python tests/sessions_test.py`: folders in sessions, in both systems: adding into a folder, nesting, moving, reordering, folding, folder PDF, export contents, removing a folder (needs a build).
+  - `python tests/pictures_test.py [--shots DIR]`: pictures in session pages in both systems: paste, drop, 🖼 Picture, preview, PDF, export, reload, cleanup (needs a build).
   - `python tests/beta_storage_test.py`: the `vanadium/` and `vanadiumBeta/` copies on one address keep separate browser storage (needs a build).
   - **`python tests/snapshot.py out.json --system srd5`** crawls another system, which is useful for catching JS errors.
   - **`serve.py --site DIR`** serves another folder (used by tests; it never auto-updates).
