@@ -24,7 +24,7 @@ html=head+extra+open(SRC+'/vanadium.css').read()+''.join(open(SRC+'/systems/%s/%
 # keys, imported books without a system tag) and is the default. Never change it, or that data
 # would appear to belong to another system.
 LEGACY_SYSTEM='drawsteel'
-CORE_MODULES=['print.js','sess.js','cards.js']
+CORE_MODULES=['print.js','sess.js','cards.js','backup.js']
 js=open(SRC+'/app.js').read(); i=js.rindex('boot();')
 parts=[open(SRC+'/systems/%s/%s'%(s,f)).read() for s,fs in SYSTEM_FILES.items() for f in fs]+[open(SRC+'/'+f).read() for f in CORE_MODULES]
 import hashlib,glob,gzip

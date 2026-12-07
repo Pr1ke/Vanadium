@@ -32,7 +32,8 @@ Features:
   - The user drops in their own Draw Steel PDF (an adventure, bestiary or supplement). It is parsed in the browser into chapters, headings, tables, read-aloud text, monster stat blocks and abilities.
   - Pictures and maps go back where they appeared, monster art sits on its stat block, and a lightbox opens on click.
   - Everything is saved in that browser's IndexedDB, and on the owner's own server when sync is on (see below).
-- **Sync across devices** (Utilities → Sync across devices) needs the PHP host. A private sync key keeps app data and imported books the same on every device. See §5a.
+- **Sync across devices** (Utilities → Sync across devices) needs the PHP host. A private sync key keeps app data and imported books the same on every device; lists such as sessions are merged, never replaced. See §5a.
+- **Backup & restore** (Utilities → Backup & restore): one file with everything (optionally imported books), restore it later; automatic backups before connecting sync and before restoring. See §5a2.
 - **Other.** Light/dark theme, mobile layout, offline-friendly data cache.
 
 ## 2. Licensing — read before adding content
@@ -204,6 +205,11 @@ VS Code: **Terminal → Run Build Task** (Ctrl/Cmd+Shift+B) builds. Run the "Ser
   - `st_sync_rev`: the server revision this device has seen
   - `st_sync_pdel`: book deletions not yet sent
 - **Conflicts:** the last write wins for each key. The server rejects older writes and returns its newer value. When a device connects to an existing key, its data is marked with time 1, so the synced copy wins wherever both devices have the same key. Keys only that device has are uploaded.
+- **Merging (`merge` in `sync.js`):** a whole system's sessions are one key, so "last write wins" used to drop a session prepared on a device that then connected (reported as lost data). Now, when the incoming value meets a local value that also changed (not yet synced, which includes every key right after connecting, and a rejected push), the two are merged and the result is pushed:
+  - arrays whose items all have an `id`: combined by `type`/`k` + `id` (the synced item first, same item merged recursively, local-only items appended), so sessions, their pages, encounters and own cards from both sides survive;
+  - arrays of strings: union; plain objects: keys from both, merged recursively; two objects with different `id`s (e.g. the encounter in the builder): the synced one wins; anything else (numbers, text): the synced copy wins.
+  - Trade-off: an item deleted on one device while the other changed the same list can come back. Losing work is worse.
+- **Restored books** (`VSync.packsRestored(ids)`, `st_sync_prest`): books put back from a backup are uploaded again even if another device deleted them earlier, instead of being removed by that old deletion.
 - **Timing:**
   - Pushes go out 1.5 s after the last change, and on `pagehide` with `keepalive`.
   - Pulls run when the tab becomes visible (at most every 20 s) and every 2 min while it's visible.
@@ -229,6 +235,14 @@ VS Code: **Terminal → Run Build Task** (Ctrl/Cmd+Shift+B) builds. Run the "Ser
   - **Licensing:** card pictures are public to anyone holding the QR code, and that includes quest cards made from imported adventure text. That was the owner's call.
 - **Updaters:** neither updater touches `.vanadium-*` files. `update.php` only deletes files from its own manifest, and `serve.py` skips them. `serve.py` can't run PHP, so sync is unavailable locally and the Sync page says so.
 - **Tests:** `node tests/sync_client.mjs site/sync.js` runs a simulation of several devices against an in-memory JS copy of the `sync.php` API. It covers merging, conflicts, removal, books (multi-chunk), loading data before the app starts, rotating the key and owner permissions. If you change the API, keep that copy in step with `sync.php`. The PHP itself is only tested on the real host.
+
+## 5a2. Backup & restore (src/backup.js, core)
+
+- **Utilities → Backup & restore** (`#backup`, both systems).
+- **File (`.vbak`):** gzip of JSON lines. Line 1 is the header `{format: 'vanadium-backup', version: 1, created, label, books, bookCount, picCount, storage}`; `storage` holds everything sync would sync (`bkKey`: `st_*` of every system except `st_sync_*` and `st_updchk`, plus the Respite key), never the sync key. Then one line per IndexedDB `packs` record (books only if "Include imported books" is ticked; pictures from pages always). One line per record keeps huge books out of one giant string; `bkRead` streams the file line by line.
+- **Restore** replaces those localStorage keys (removed keys are removed), then adds the backup's books and pictures (books already on the device are kept) and reloads. Writes go through the patched `Storage`, so with sync on the restored state syncs like any change; restored books are flagged with `VSync.packsRestored`.
+- **Automatic backups** (`bkAuto`): before connecting sync (both buttons on the Sync page) and before restoring. Kept in the IndexedDB database `vanadium-backups` (store `b`), newest 5, without books (connecting never removes books). Listed on the page with Restore / Download / Delete. `bkAuto` never throws.
+- **Tests:** `tests/backup_test.py` (two browsers against the real PHP server).
 
 ## 5b. Game systems (multi-system support, branch `systems`)
 
@@ -352,6 +366,7 @@ Goal: one codebase for several rule systems (Draw Steel now, D&D 5e from the SRD
   - `python tests/s5import_test.py [--folder DIR]`: the 5e JSON importer and 5e cards, on the invented fixture; with `--folder`, it also imports a real folder locally.
   - `python tests/cards_test.py [--shots DIR]`: "+ Create card" in both systems: editor preview, deck, re-edit, add again, PDF, reload, delete (needs a build).
   - `python tests/sessions_test.py`: folders in sessions, in both systems: adding into a folder, nesting, moving, reordering, folding, folder PDF, export contents, removing a folder (needs a build).
+  - `python tests/backup_test.py [--shots DIR]`: backup download / restore / automatic backups, and two browsers connecting sync without losing sessions, against the real `sync.php` (needs a build and PHP).
   - `python tests/php_test.py`: runs `sync.php` / `card.php` under PHP's built-in server in a temporary copy of `site/`: card pictures as `.jpg`, upload checks, converting old `.php` card files (needs a build and PHP; finds `php` on PATH, in winget's folder, or `PHP=`).
   - `python tests/encounter_test.py [--shots DIR]`: Draw Steel encounter builder: a new group per add, amounts, moving, one colour per group, notes (paste tidying with `tests/fixtures/pdf_paste.txt`, invented text), PDF, session view (needs a build).
   - `python tests/pictures_test.py [--shots DIR]`: pictures in session pages in both systems: paste, drop, 🖼 Picture, preview, PDF, export, reload, cleanup (needs a build).

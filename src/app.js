@@ -730,10 +730,10 @@ function syncPage() {
   const err = s.error ? `<div class="warn">${esc(s.error)}${/Unknown sync key/.test(s.error) ? ' The key may have been replaced on another device. Turn sync off here and connect again with the new key.' : ''}</div>` : '';
   let h;
   if (!s.https) h = what + '<div class="warn">Sync needs a secure (https://) connection, so your key is never sent unencrypted. Open this site with https:// to use it.</div>';
-  else if (link && !s.enabled) h = what + `<div class="synccard"><h2>Connect this device?</h2><p>This device will join the sync key from the link you opened. Where both this device and the synced copy have the same thing (for example your card list), the <b>synced copy wins</b>. Imported books from both are kept.</p>
+  else if (link && !s.enabled) h = what + `<div class="synccard"><h2>Connect this device?</h2><p>This device will join the sync key from the link you opened. Where both this device and the synced copy have the same thing (for example your card list), the <b>synced copy wins</b>; lists such as your sessions, encounters and cards are combined, so nothing prepared on this device is lost. Imported books from both are kept. A backup of this device is saved first (see <a href="#backup">Backup &amp; restore</a>).</p>
       <div class="row"><button class="btn" id="sylink">Connect this device</button><a class="btn ghost" href="#sync">Cancel</a></div></div>`;
   else if (!s.enabled) h = what + err + `<div class="synccards"><div class="synccard"><h2>Start syncing</h2><p>Creates a new sync key and uploads everything from this device, including imported books. Do this on your main device.</p><button class="btn" id="sycreate">Turn on sync</button></div>
-      <div class="synccard"><h2>Connect a device</h2><p>Already syncing somewhere else? Paste the key from Sync on that device, or open its setup link on this one. Where both have the same thing, the synced copy wins.</p><div class="row"><input id="sykey" placeholder="Sync key" autocomplete="off" spellcheck="false"><button class="btn" id="syconn">Connect</button></div></div></div>`;
+      <div class="synccard"><h2>Connect a device</h2><p>Already syncing somewhere else? Paste the key from Sync on that device, or open its setup link on this one. Lists such as sessions are combined; elsewhere the synced copy wins. A backup of this device is saved first.</p><div class="row"><input id="sykey" placeholder="Sync key" autocomplete="off" spellcheck="false"><button class="btn" id="syconn">Connect</button></div></div></div>`;
   else {
     const st = s.status === 'syncing' ? 'Syncing…' : s.status === 'error' ? 'Sync problem' : 'Up to date';
     const p = s.progress, url = location.origin + location.pathname + '#sync--connect--' + s.key;
@@ -758,8 +758,8 @@ function syncPage() {
   const copy = async (txt, what) => { try { await navigator.clipboard.writeText(txt); toast(what + ' copied'); } catch (e) { prompt('Copy this:', txt); } };
   const on = (id, f) => { const el = $('#' + id); if (el) el.onclick = () => f(el); };
   on('sycreate', b => run(b, 'Turning on…', async () => { await V.create(); toast('Sync is on'); }));
-  on('syconn', b => run(b, 'Connecting…', async () => { await V.connect($('#sykey').value); toast('Connected. Reload to see the synced data.', 6000); }));
-  on('sylink', b => run(b, 'Connecting…', async () => { await V.connect(link[1]); history.replaceState(null, '', '#sync'); toast('Connected. Reload to see the synced data.', 6000); }));
+  on('syconn', b => run(b, 'Connecting…', async () => { if (!V.validKey(($('#sykey').value || '').trim())) throw new Error('That doesn’t look like a sync key (43 letters, digits, - and _).'); await bkAuto('Before connecting sync'); await V.connect($('#sykey').value); toast('Connected. Reload to see the synced data.', 6000); }));
+  on('sylink', b => run(b, 'Connecting…', async () => { await bkAuto('Before connecting sync'); await V.connect(link[1]); history.replaceState(null, '', '#sync'); toast('Connected. Reload to see the synced data.', 6000); }));
   on('synow', b => run(b, 'Syncing…', () => V.syncNow()));
   on('syshow', () => { syncShowKey = !syncShowKey; syncPage(); });
   on('sycopy', () => copy(s.key, 'Key'));
@@ -951,6 +951,7 @@ function route() {
   if (a === 'import') { lastType = null; importPage(); return done(); }
   if (a === 'pinned') { lastType = null; pinnedPage(); return done(); }
   if (a === 'sync') { lastType = null; syncPage(); return done(); }
+  if (a === 'backup') { lastType = null; backupPage(); return done(); }
   if (a === 'sessions') { lastType = null; sessionsHub(); return done(); }
   if (a === 'session') { lastType = null; sessionPage(b, c); return done(); }
   if (a === 'cards') { lastType = null; cardsPage(); return done(); }

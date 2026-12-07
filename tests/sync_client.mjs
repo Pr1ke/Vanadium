@@ -63,16 +63,38 @@ assert.ok(!sp.items.st_sync_key && !sp.items.st_sync_meta, 'sync bookkeeping nev
 assert.ok(sp.packs['imp-book-1'] && sp.packs['imp-book-1'].chunks >= 1, 'book uploaded');
 console.log('ok  create: items + book uploaded, chunks =', sp.packs['imp-book-1'].chunks);
 
-// B has its own older data, then connects: synced copy wins on overlap, B-only data is kept and uploaded
+// B has its own older data, then connects: lists are combined, the synced copy wins other overlaps, B-only data is kept and uploaded
 const B = device('B');
-B.set('cards', ['phone-card']); B.set('chars', { b: 1 });
+B.set('cards', ['phone-card']); B.set('chars', { b: 1 }); B.set('theme2', 'dark');
+await A.V.syncNow(); A.set('sessions', [{ id: 's1', name: 'Prepped on A', docs: [{ id: 'd1', type: 'md', md: 'A' }] }]); await settle();
+B.set('sessions', [{ id: 's2', name: 'Prepped on B', docs: [{ id: 'd9', type: 'md', md: 'B' }] }]);
 await B.V.connect(key); await settle();
-assert.deepEqual(B.get('cards'), ['fireball'], 'synced copy wins on connect');
+assert.deepEqual(B.get('cards'), ['fireball', 'phone-card'], 'lists of names are combined on connect');
+assert.deepEqual(B.get('sessions').map(x => x.id), ['s1', 's2'], 'sessions from both devices are kept on connect (the lost-session bug)');
+assert.deepEqual(JSON.parse(sp.items.st_sessions.v).map(x => x.id), ['s1', 's2'], 'combined sessions uploaded');
+await A.V.syncNow(); await settle();
+assert.deepEqual(A.get('sessions').map(x => x.id), ['s1', 's2'], 'A gets the session prepared on B');
+A.set('cards', ['fireball']); await settle(); await B.V.syncNow(); await settle();
+assert.deepEqual(B.get('cards'), ['fireball'], 'after joining, normal edits (a removal) sync as usual');
 assert.deepEqual(B.get('chars'), { b: 1 }, 'B-only key kept');
 assert.ok(sp.items.st_chars, 'B-only key uploaded');
 assert.ok(B.packs.has('imp-book-1') && B.packs.get('imp-book-1').chapters[0].blocks[0].length === 3_000_000, 'book downloaded intact');
 assert.deepEqual(B.log.added, ['imp-book-1'], 'app told about the new book');
-console.log('ok  connect: overlap -> synced wins, B-only kept, book downloaded');
+console.log('ok  connect: lists combined (sessions from both kept), B-only kept, book downloaded');
+
+// both change the same list before syncing: items are combined, same item -> synced copy wins, pages merged
+A.set('sessions', [...A.get('sessions'), { id: 's3', name: 'New on A', docs: [] }]);
+const bs = B.get('sessions'); bs[0].docs.push({ id: 'd2', type: 'md', md: 'B page' }); bs[0].name = 'Renamed on B';
+B.ls._m.set('st_sessions', JSON.stringify(bs)); // B's change lands in storage...
+const bm = JSON.parse(B.ls.getItem('st_sync_meta')); bm.st_sessions = Date.now() - 50; B.ls._m.set('st_sync_meta', JSON.stringify(bm));
+B.ls._m.set('st_sync_dirty', JSON.stringify(['st_sessions'])); // ...and is not synced yet (offline)
+await settle(); await B.V.syncNow(); await settle(); await A.V.syncNow(); await settle();
+for (const [who, d] of [['A', A], ['B', B]]) {
+  const S = d.get('sessions');
+  assert.deepEqual(S.map(x => x.id), ['s1', 's2', 's3'], who + ': sessions from both edits kept');
+  assert.deepEqual(S[0].docs.map(x => x.id), ['d1', 'd2'], who + ': page added offline on B kept');
+}
+console.log('ok  offline edits of the same list on two devices are combined');
 
 // B edits, A pulls on next sync -> value applied + reload bar
 B.set('cards', ['fireball', 'potion']); await settle();

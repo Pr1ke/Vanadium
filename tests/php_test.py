@@ -107,4 +107,5 @@ def main():
         srv.stop(); time.sleep(0.3); shutil.rmtree(tmp, ignore_errors=True)
     print(f'\n{sum(results)}/{len(results)} passed'); sys.exit(0 if all(results) else 1)
 
-main()
+if __name__ == '__main__':
+    main()

@@ -11,7 +11,7 @@
   'use strict';
   let LS = null; try { LS = window.localStorage; } catch (e) { }
   const RESPITE = 'drawsteel-respite-v1';
-  const K = { key: 'st_sync_key', meta: 'st_sync_meta', dirty: 'st_sync_dirty', rev: 'st_sync_rev', last: 'st_sync_last', pdel: 'st_sync_pdel' };
+  const K = { key: 'st_sync_key', meta: 'st_sync_meta', dirty: 'st_sync_dirty', rev: 'st_sync_rev', last: 'st_sync_last', pdel: 'st_sync_pdel', prest: 'st_sync_prest' };
   const CHUNK = 1024 * 1024;
   const tracked = k => typeof k === 'string' && ((k.startsWith('st_') && !k.startsWith('st_sync_') && k !== 'st_updchk') || k === RESPITE);
 
@@ -65,11 +65,49 @@
     return j;
   }
 
+  // ---- merging ----
+  // When this device and the synced copy both changed the same entry (and when a device joins), lists
+  // of things with an id (sessions and their pages, encounters, your own cards…) and lists of names are
+  // combined instead of one replacing the other; for everything else the synced copy wins. Two objects
+  // with different ids are different things: the synced one wins. (Something deleted on one device while
+  // another device changed the same list can come back: better than losing work.)
+  const isObj = x => !!x && typeof x === 'object' && !Array.isArray(x);
+  const hasId = x => isObj(x) && (typeof x.id === 'string' || typeof x.id === 'number');
+  const idKey = x => (x.type ?? x.k ?? '') + '|' + x.id;
+  function merge(r, l) {
+    if (Array.isArray(r) && Array.isArray(l)) {
+      if (r.every(hasId) && l.every(hasId)) {
+        const mine = new Map(l.map(x => [idKey(x), x])), seen = new Set();
+        const out = r.map(x => { const k = idKey(x); seen.add(k); return mine.has(k) ? merge(x, mine.get(k)) : x; });
+        for (const x of l) if (!seen.has(idKey(x))) out.push(x);
+        return out;
+      }
+      if (r.every(x => typeof x === 'string') && l.every(x => typeof x === 'string')) return [...new Set([...r, ...l])];
+      return r;
+    }
+    if (isObj(r) && isObj(l)) {
+      if (hasId(r) && hasId(l) && String(r.id) !== String(l.id)) return r;
+      const out = { ...l, ...r };
+      for (const k of Object.keys(r)) if (k in l) out[k] = merge(r[k], l[k]);
+      return out;
+    }
+    return r;
+  }
+
   // ---- items ----
-  function applyRemote(k, it, meta, dirty, changed) {
+  // conflict: this device changed k too (not yet synced). Returns true if a merged value was kept (to be pushed).
+  function applyRemote(k, it, meta, dirty, changed, conflict) {
     const cur = rget(k);
-    if (cur !== it.v) { if (!rset(k, it.v)) return; changed.push(k); }
+    if (conflict && cur != null && it.v != null && cur !== it.v) {
+      let m = null; try { m = JSON.stringify(merge(JSON.parse(it.v), JSON.parse(cur))); } catch (e) { m = null; }
+      if (m != null && m !== it.v) {
+        if (m !== cur) { if (!rset(k, m)) return false; changed.push(k); }
+        meta[k] = Math.max(Date.now(), it.t + 1); dirty.add(k); return true;
+      }
+    }
+    if (cur !== it.v) { if (!rset(k, it.v)) return false; changed.push(k); }
     meta[k] = it.t; dirty.delete(k);
+    return false;
   }
   async function pull() {
     const st = await api('state', { query: '&since=' + (jget(K.rev, 0) || 0) });
@@ -79,7 +117,7 @@
     for (const [k, it] of Object.entries(st.items || {})) {
       if (!tracked(k)) continue;
       const lt = meta[k] || 0;
-      if (it.t > lt) applyRemote(k, it, meta, dirty, changed);
+      if (it.t > lt) applyRemote(k, it, meta, dirty, changed, dirty.has(k));
       else if (it.t < lt) dirty.add(k);
     }
     jset(K.meta, meta); jset(K.dirty, [...dirty]); jset(K.rev, st.rev); jset(K.last, Date.now());
@@ -101,7 +139,7 @@
         const r = await api('put', { method: 'POST', body: { items: batch }, keepalive: keepalive && size < 60000 });
         const m = jget(K.meta, {}), d = new Set(jget(K.dirty, [])), changed = [];
         for (const k of Object.keys(batch)) if (m[k] === sent[k]) d.delete(k);   // unchanged since we sent it
-        for (const [k, it] of Object.entries(r.rejected || {})) applyRemote(k, it, m, d, changed); // server had newer
+        for (const [k, it] of Object.entries(r.rejected || {})) if (applyRemote(k, it, m, d, changed, true)) pushAgain = true; // server had newer: merge
         jset(K.meta, m); jset(K.dirty, [...d]);
         if (changed.length) notifyChanged();
         batch = {}; size = 0;
@@ -176,8 +214,10 @@
       }
       await pull();
       const R = S.remotePacks, local = await idb.all(), have = new Set(local.map(p => p.id));
-      for (const p of local) if (R[p.id] && R[p.id].deleted) await removeLocalPack(p.id);
-      for (const p of local) if (!R[p.id]) await uploadPack(p);
+      const restored = new Set(jget(K.prest, []));   // put back from a backup: upload even if deleted elsewhere before
+      for (const p of local) if (R[p.id] && R[p.id].deleted && !restored.has(p.id)) await removeLocalPack(p.id);
+      for (const p of local) if (!R[p.id] || (R[p.id].deleted && restored.has(p.id))) await uploadPack(p);
+      if (restored.size) jset(K.prest, []);
       for (const [id, r] of Object.entries(R)) if (!r.deleted && !have.has(id)) await downloadPack(id, r);
       setErr(null);
     } catch (e) { setErr(e); }
@@ -198,7 +238,8 @@
     if (window.vShowBar) window.vShowBar('syncbar', 'Changes from another device were synced. Reload to see them.');
   }
 
-  // join a space: mark this device's data so the synced copy wins where both have a value
+  // join a space: mark this device's data as changed but older, so the synced copy wins where both have a
+  // value and lists are merged (see merge)
   function adopt(k, fresh) {
     rset(K.key, k); jset(K.rev, 0); jset(K.pdel, []);
     const meta = {}, dirty = [];
@@ -214,6 +255,7 @@
         last: jget(K.last, 0), pending: jget(K.dirty, []).length, books: S.remotePacks ? Object.entries(S.remotePacks).filter(([id, r]) => !r.deleted && !/^vimg-/.test(id)).length : null,
         https: location.protocol === 'https:' || /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname) };
     },
+    merge,
     validKey: k => /^[A-Za-z0-9_-]{43}$/.test(k || ''),
     async create() { const r = await api('create', { method: 'POST', body: {}, k: null }); adopt(r.key, true); await syncNow(); return r; },
     async connect(k) {
@@ -231,6 +273,7 @@
     async cardPut(id, blob) { await api('card_put', { method: 'POST', query: '&id=' + encodeURIComponent(id), raw: blob }); },
     async cardClear() { const r = await api('card_clear', { method: 'POST', body: {} }); await pull(); emit(); return r.removed; },
     packsChanged() { if (key()) syncPacks(); },
+    packsRestored(ids) { if (!key()) return; jset(K.prest, [...new Set([...jget(K.prest, []), ...ids])]); syncPacks(); },
     packDeleted(id) { if (!key()) return; const l = jget(K.pdel, []).filter(x => x.id !== id); l.push({ id, t: Date.now() }); jset(K.pdel, l); syncPacks(); },
     appReady(hooks) {
       S.hooks = hooks;
