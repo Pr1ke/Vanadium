@@ -10,14 +10,27 @@
  * GM notes never reach the server. Files: .vanadium-data/rosters/<id>/roster.json ({title, npcs:[{id, code, name,
  * race, location}], t}) and notes.json ({npcId: {text, t}}), written under rosters/<id>/notes.lock.
  * Ids are 22 random-looking characters derived from the Game Master's private key: they can't be guessed or listed.
+ * Anyone with the link can change the player notes (by design): the GM's app keeps earlier versions, so vandalism can be
+ * undone, and "New link" there retires a link that got around. Limits: 4000 characters per note, 4 MB per roster,
+ * 60 saves per address (IPv6: per /64) per 10 minutes. No scripts on the page (strict CSP), never indexed.
  */
 const NOTE_MAX = 4000;          // characters per note
-const RATE = [60, 600];         // note saves per IP address per 10 minutes (per roster)
+const NOTES_MAX = 4 << 20;      // bytes of all notes of one roster together
+const RATE = [60, 600];         // note saves per address per 10 minutes (per roster; IPv6: per /64 network)
+const GUARD = "<?php http_response_code(404); exit; ?>\n";
+@ini_set('display_errors', '0');
 header('X-Content-Type-Options: nosniff');
 header('Referrer-Policy: no-referrer');
 header('X-Robots-Tag: noindex, nofollow');
 header('Cache-Control: no-store');
 
+function str($v): string { return is_string($v) || is_int($v) || is_float($v) ? (string)$v : ''; }   // ?x[]= / JSON objects → ''
+// who is saving, for the rate limit: never stored in the clear; IPv6 grouped per /64 (one phone or home gets a whole /64)
+function client(): string {
+    $ip = (string)($_SERVER['REMOTE_ADDR'] ?? '?'); $bin = @inet_pton($ip);
+    if ($bin !== false && strlen($bin) === 16 && substr($bin, 0, 12) !== str_repeat("\0", 10) . "\xff\xff") $ip = bin2hex(substr($bin, 0, 8)) . '::/64';
+    return substr(hash('sha256', 'vanadium-npc:' . $ip), 0, 16);
+}
 function h($s): string { return htmlspecialchars((string)$s, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'); }
 function clip(string $s, int $n): string { return preg_match('/^.{0,' . $n . '}/su', $s, $m) ? $m[0] : substr($s, 0, $n); }
 function json_out(int $code, array $j): void { http_response_code($code); header('Content-Type: application/json'); echo json_encode($j, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE); exit; }
@@ -49,12 +62,12 @@ function gone(): void {
     page(404, 'Roster not available', '<h1>This roster isn’t shared (any more)</h1><p class="sub">Ask your Game Master for a new link or QR code.</p>');
 }
 
-$rid = $_GET['r'] ?? '';
-if (!is_string($rid) || !preg_match('/^[A-Za-z0-9_-]{22}$/', $rid)) gone();
+$rid = str($_GET['r'] ?? '');
+if (!preg_match('/^[A-Za-z0-9_-]{22}$/', $rid)) gone();
 $dir = __DIR__ . "/.vanadium-data/rosters/$rid";
 $R = json_decode((string)@file_get_contents("$dir/roster.json"), true);
-if (!is_array($R) || !is_array($R['npcs'] ?? null)) { if (($_GET['a'] ?? '') !== '') json_out(404, ['error' => 'This roster isn’t shared (any more).']); gone(); }
-$a = $_GET['a'] ?? '';
+$a = str($_GET['a'] ?? '');
+if (!is_array($R) || !is_array($R['npcs'] ?? null)) { if ($a !== '') json_out(404, ['error' => 'This roster isn’t shared (any more).']); gone(); }
 $readNotes = function () use ($dir) { $n = json_decode((string)@file_get_contents("$dir/notes.json"), true); return is_array($n) ? $n : []; };
 
 if ($a === 'notes') json_out(200, ['notes' => (object)$readNotes()]);
@@ -62,19 +75,25 @@ if ($a === 'notes') json_out(200, ['notes' => (object)$readNotes()]);
 if ($a === 'note') {
     $json = stripos($_SERVER['CONTENT_TYPE'] ?? '', 'application/json') === 0;
     if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') json_out(405, ['error' => 'use POST']);
-    $in = $json ? (json_decode((string)file_get_contents('php://input'), true) ?: []) : $_POST;
-    $id = (string)($in['id'] ?? ''); $text = str_replace("\r\n", "\n", (string)($in['text'] ?? '')); $base = (string)($in['base'] ?? '');
-    $known = false; foreach ($R['npcs'] as $n) if (($n['id'] ?? '') === $id) $known = true;
+    if ((int)($_SERVER['CONTENT_LENGTH'] ?? 0) > 64 * 1024) $json ? json_out(413, ['error' => 'too long']) : page(413, 'Too long', '<h1>That note is too long</h1>');
+    $in = $json ? json_decode((string)file_get_contents('php://input', false, null, 0, 64 * 1024), true) : $_POST;
+    if (!is_array($in)) $in = [];
+    $id = str($in['id'] ?? ''); $text = str_replace("\r\n", "\n", str($in['text'] ?? '')); $base = str($in['base'] ?? '');
+    $known = false; foreach ($R['npcs'] as $n) if (is_array($n) && ($n['id'] ?? '') === $id) $known = true;
     if (!$known) $json ? json_out(404, ['error' => 'unknown NPC']) : gone();
     if (strlen($text) > NOTE_MAX * 8) $json ? json_out(413, ['error' => 'too long']) : page(413, 'Too long', '<h1>That note is too long</h1>');
-    $fp = fopen("$dir/notes.lock", 'c'); if (!$fp || !flock($fp, LOCK_EX)) $json ? json_out(500, ['error' => 'busy']) : gone();
-    // rate limit per IP (hashed), per roster
-    $rl = json_decode((string)@file_get_contents("$dir/rate.json"), true); if (!is_array($rl)) $rl = [];
-    $ip = substr(hash('sha256', 'vanadium-npc:' . ($_SERVER['REMOTE_ADDR'] ?? '?')), 0, 16); $now = time();
-    foreach ($rl as $k => $v) if ($v[1] < $now - RATE[1]) unset($rl[$k]);
+    $fp = @fopen("$dir/notes.lock", 'c'); if (!$fp || !flock($fp, LOCK_EX)) $json ? json_out(404, ['error' => 'This roster isn’t shared (any more).']) : gone();
+    $unlock = function () use ($fp) { flock($fp, LOCK_UN); fclose($fp); };
+    if (!is_file("$dir/roster.json")) { $unlock(); $json ? json_out(404, ['error' => 'This roster isn’t shared (any more).']) : gone(); }   // stopped meanwhile
+    // rate limit per address (hashed), per roster. A guarded .php file: even where .htaccess is ignored it can't be read.
+    $rs = @file_get_contents("$dir/rate.php"); $rl = is_string($rs) && strncmp($rs, GUARD, strlen(GUARD)) === 0 ? json_decode(substr($rs, strlen(GUARD)), true) : null;
+    if (!is_array($rl)) $rl = [];
+    $ip = client(); $now = time();
+    foreach ($rl as $k => $v) if (!is_array($v) || ($v[1] ?? 0) < $now - RATE[1]) unset($rl[$k]);
     $hit = $rl[$ip] ?? [0, $now];
-    if ($hit[0] >= RATE[0]) { flock($fp, LOCK_UN); $json ? json_out(429, ['error' => 'Too many changes from this device. Try again in a few minutes.']) : page(429, 'Slow down', '<h1>Too many changes</h1><p class="sub">Please try again in a few minutes.</p>'); }
-    $rl[$ip] = [$hit[0] + 1, $hit[1]]; @file_put_contents("$dir/rate.json", json_encode($rl));
+    if ($hit[0] >= RATE[0]) { $unlock(); $json ? json_out(429, ['error' => 'Too many changes from this device. Try again in a few minutes.']) : page(429, 'Slow down', '<h1>Too many changes</h1><p class="sub">Please try again in a few minutes.</p>'); }
+    $rl[$ip] = [$hit[0] + 1, $hit[1]]; @file_put_contents("$dir/rate.php", GUARD . json_encode($rl));
+    @unlink("$dir/rate.json");   // the readable file earlier versions wrote
     $text = clip(rtrim($text), NOTE_MAX);
     $notes = $readNotes(); $cur = $notes[$id] ?? null; $merged = false;
     if ($cur && (string)$cur['t'] !== $base && trim($cur['text']) !== '' && trim($cur['text']) !== trim($text) && trim($text) !== '') {
@@ -82,36 +101,38 @@ if ($a === 'note') {
     }
     $t = max($now, (int)($cur['t'] ?? 0) + 1);
     $notes[$id] = ['text' => $text, 't' => $t];
+    $enc = json_encode($notes, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
+    if (strlen($enc) > NOTES_MAX) { $unlock(); $json ? json_out(413, ['error' => 'The notes of this roster are full.']) : page(413, 'Full', '<h1>The notes are full</h1><p class="sub">Ask your Game Master to tidy them up.</p>'); }
     $tmp = "$dir/.tmp-" . bin2hex(random_bytes(4));
-    $okw = file_put_contents($tmp, json_encode($notes, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE)) !== false && rename($tmp, "$dir/notes.json");
-    flock($fp, LOCK_UN); fclose($fp);
+    $okw = file_put_contents($tmp, $enc) !== false && rename($tmp, "$dir/notes.json");
+    $unlock();
     if (!$okw) { @unlink($tmp); $json ? json_out(500, ['error' => 'could not save']) : page(500, 'Not saved', '<h1>Couldn’t save the notes</h1><p class="sub">Please try again.</p>'); }
     if ($json) json_out(200, ['ok' => true, 'text' => $text, 't' => $t, 'merged' => $merged]);
-    $q = (string)($_GET['q'] ?? '');
+    $q = clip(trim(str($_GET['q'] ?? '')), 200);
     header('Location: npcs.php?r=' . rawurlencode($rid) . ($q !== '' ? '&q=' . rawurlencode($q) : '') . '&saved=' . rawurlencode($id) . ($merged ? '&both=1' : '') . '#n-' . rawurlencode($id), true, 303);
     exit;
 }
 
 // ---- the page
 $notes = $readNotes();
-$q = trim((string)($_GET['q'] ?? '')); $ql = function_exists('mb_strtolower') ? mb_strtolower($q) : strtolower($q);
+$q = clip(trim(str($_GET['q'] ?? '')), 200); $ql = function_exists('mb_strtolower') ? mb_strtolower($q) : strtolower($q);
 $low = fn($s) => function_exists('mb_strtolower') ? mb_strtolower((string)$s) : strtolower((string)$s);
 $list = array_values(array_filter($R['npcs'], fn($n) => is_array($n) && preg_match('/^[A-Za-z0-9_-]{1,40}$/', $n['id'] ?? '') &&
     ($q === '' || strpos($low(($n['code'] ?? '') . ' ' . ($n['name'] ?? '') . ' ' . ($n['race'] ?? '') . ' ' . ($n['location'] ?? '') . ' ' . ($notes[$n['id']]['text'] ?? '')), $ql) !== false)));
 $self = 'npcs.php?r=' . rawurlencode($rid);
-$saved = (string)($_GET['saved'] ?? '');
+$saved = str($_GET['saved'] ?? '');
 $body = '<h1>' . h($R['title'] ?? 'NPCs') . '</h1><p class="sub">Who’s who: the people you’ve met. Your group can write notes about each of them; everyone with this link sees and can change them.</p>'
     . '<form class="q" method="get" action="npcs.php"><input type="hidden" name="r" value="' . h($rid) . '"><input type="search" name="q" value="' . h($q) . '" placeholder="Search names, places, notes…" aria-label="Search"><button>Search</button>'
     . ($q !== '' ? '<a class="clear" href="' . h($self) . '">Show all</a>' : '') . '</form>';
 if (!$list) $body .= '<p class="empty">' . ($q !== '' ? 'Nobody matches “' . h($q) . '”.' : 'No one here yet.') . '</p>';
 foreach ($list as $n) {
-    $id = $n['id']; $note = $notes[$id] ?? ['text' => '', 't' => ''];
+    $id = $n['id']; $note = is_array($notes[$id] ?? null) ? $notes[$id] + ['text' => '', 't' => ''] : ['text' => '', 't' => ''];
     $meta = array_filter([($n['race'] ?? '') !== '' ? '<b>' . h($n['race']) . '</b>' : '', ($n['location'] ?? '') !== '' ? h($n['location']) : '']);
     $body .= '<section id="n-' . h($id) . '"><h2>' . (($n['code'] ?? '') !== '' ? '<span class="code">#' . h($n['code']) . '</span>' : '') . h($n['name'] ?? '') . '</h2>'
         . ($meta ? '<p class="meta">' . implode(' · ', $meta) . '</p>' : '<p class="meta"></p>')
         . '<form method="post" action="' . h($self . '&a=note' . ($q !== '' ? '&q=' . rawurlencode($q) : '')) . '"><input type="hidden" name="id" value="' . h($id) . '"><input type="hidden" name="base" value="' . h($note['t']) . '">'
         . '<label for="t-' . h($id) . '">Our notes</label><textarea id="t-' . h($id) . '" name="text" maxlength="' . NOTE_MAX . '">' . h($note['text']) . '</textarea>'
-        . '<div class="row"><button>Save notes</button>' . ($saved === $id ? (!empty($_GET['both']) ? '<span class="warn">Someone else saved at the same time: both texts were kept.</span>' : '<span class="ok">Saved</span>') : '') . '</div></form></section>';
+        . '<div class="row"><button>Save notes</button>' . ($saved === $id ? (str($_GET['both'] ?? '') !== '' ? '<span class="warn">Someone else saved at the same time: both texts were kept.</span>' : '<span class="ok">Saved</span>') : '') . '</div></form></section>';
 }
 $body .= '<footer>Shared with Vanadium.</footer>';
 page(200, ($R['title'] ?? 'NPCs') . ' — who’s who', $body);

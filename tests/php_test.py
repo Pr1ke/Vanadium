@@ -172,10 +172,27 @@ def main():
         check('another sync key cannot change or delete the roster', srv.api('npc_set', {'npcs': []}, key2, f'&r={R}')[0] == 403 and srv.api('npc_del', {}, key2, f'&r={R}')[0] == 403)
         codes = [srv.req(f'npcs.php?r={R}&a=note', {'id': 'n1', 'text': f'spam {i}', 'base': ''})[0] for i in range(62)]
         check('players\' saves are rate limited (per address)', codes[0] == 200 and codes[-1] == 429, codes[-5:])
+        rp = os.path.join(RD, 'rate.php')
+        check('the rate limit file is a guarded .php (addresses hashed, unreadable over the web)', os.path.isfile(rp) and open(rp, 'rb').read().startswith(GUARD) and not os.path.exists(os.path.join(RD, 'rate.json')) and srv.req(f'.vanadium-data/rosters/{R}/rate.php')[2] == b'' and '127.0.0.1' not in open(rp, encoding='utf-8').read())
+        # hostile input: arrays instead of text, JSON that isn't an object, huge bodies
+        odd = [srv.req(f'npcs.php?r[]={R}')[0], srv.req(f'npcs.php?r={R}&q[]=x')[0], srv.req(f'npcs.php?r={R}&a[]=notes')[0], srv.req(f'npcs.php?r={R}&saved[]=n1&both[]=1')[0],
+               srv.req(f'npcs.php?r={R}&a=note', b'[1,2]', ctype='application/json')[0], srv.req(f'npcs.php?r={R}&a=note', b'"x"', ctype='application/json')[0],
+               srv.req(f'npcs.php?r={R}&a=note', {'id': ['n1'], 'text': {'a': 1}})[0], srv.req(f'npcs.php?r={R}&a=note', b'id[]=n1&text[]=x', ctype='application/x-www-form-urlencoded')[0]]
+        check('npcs.php: arrays / odd JSON never cause a server error', odd == [404, 200, 200, 200, 404, 404, 404, 404], odd)
+        st, h, b = srv.req(f'npcs.php?r={R}&a=note', {'id': 'n1', 'text': 'z' * 70000, 'base': ''})
+        check('npcs.php: bodies over 64 KB are refused', st == 413, st)
+        st, r = srv.api('npc_set', {'title': ['x'], 'npcs': [{'id': 'n1', 'code': {'a': 1}, 'name': ['Mara'], 'race': 5, 'player': []}]}, key, f'&r={R}')
+        rj = json.loads(open(os.path.join(RD, 'roster.json'), encoding='utf-8').read())
+        check('npc_set: arrays where text belongs are dropped (no "Array")', st == 200 and rj['title'] == 'NPCs' and rj['npcs'][0] == {'id': 'n1', 'code': '', 'name': 'Unnamed', 'race': '5', 'location': ''}, rj)
+        check('card_put with an array id -> 400, not a crash', srv.req(f'sync.php?a=card_put&id[]=x', jpeg(10, 10), key)[0] == 400)
         st, r = srv.api('state', key=key)
         check('rosters count toward the storage of the key', st == 200 and r['usage'] > 0)
         st, r = srv.api('npc_del', {}, key, f'&r={R}')
         check('stop sharing the roster: folder gone, page and notes 404', st == 200 and not os.path.exists(RD) and srv.req(f'npcs.php?r={R}')[0] == 404 and srv.req(f'npcs.php?r={R}&a=notes')[0] == 404)
+        check('a note saved after stop sharing -> 404, nothing left behind', srv.req(f'npcs.php?r={R}&a=note', {'id': 'n1', 'text': 'late', 'base': ''})[0] == 404 and not os.path.exists(RD))
+        st, r = srv.api('npc_set', {'npcs': [{'id': 'n1', 'name': 'Mara'}]}, key, f'&r={R}')
+        check('sharing again after stopping works (same key)', st == 200, r)
+        srv.api('npc_del', {}, key, f'&r={R}')
         check('bad roster ids are refused', srv.req('npcs.php?r=../../x')[0] == 404 and srv.api('npc_set', {}, key, '&r=../x')[0] == 400)
     finally:
         srv.stop(); time.sleep(0.3); shutil.rmtree(tmp, ignore_errors=True)

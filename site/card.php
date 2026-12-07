@@ -13,6 +13,7 @@
  * Sync page), so you can keep an eye on traffic.
  */
 const GUARD = "<?php http_response_code(404); exit; ?>\n";
+@ini_set('display_errors', '0');   // never show visitors PHP warnings (they contain server paths)
 header('X-Content-Type-Options: nosniff');
 
 function missing(): void {

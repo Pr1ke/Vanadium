@@ -48,6 +48,7 @@ const CREATE_LIMIT = 5;             // new spaces per IP per day (only when the 
 const JF = JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE;
 const GUARD = "<?php http_response_code(404); exit; ?>\n";
 
+@ini_set('display_errors', '0');
 header('Cache-Control: no-store');
 header('X-Content-Type-Options: nosniff');
 
@@ -147,6 +148,9 @@ function migrate_cards(string $DATA): void {
     @rmdir($old);
 }
 function clip(string $s, int $n): string { return preg_match('/^.{0,' . $n . '}/su', $s, $m) ? $m[0] : substr($s, 0, $n); }   // first n characters (UTF-8)
+function str($v): string { return is_string($v) || is_int($v) || is_float($v) ? (string)$v : ''; }   // arrays/objects from ?x[]= or JSON → ''
+// all bytes a key uses: its space + card pictures + shared session pictures + NPC rosters
+function used(string $dir, array $st): int { return dir_size($dir) + array_sum($st['cards'] ?? []) + array_sum($st['shares'] ?? []) + array_sum($st['rosters'] ?? []); }
 function body_json(): array { $j = json_decode((string)file_get_contents('php://input'), true); return is_array($j) ? $j : []; }
 function valid_pack_id($id): bool { return is_string($id) && preg_match('/^[A-Za-z0-9_-]{1,120}$/', $id) === 1; }
 
@@ -199,7 +203,7 @@ case 'state': {
     foreach ($st['items'] ?? [] as $k => $it) if (($it['r'] ?? 0) > $since) $items[$k] = ['t' => $it['t'], 'v' => $it['v']];
     $cards = $st['cards'] ?? [];
     $r = ['rev' => $st['rev'] ?? 0, 'items' => (object)$items, 'packs' => (object)($st['packs'] ?? []),
-        'owner' => $isOwner, 'open' => !empty($cfg['open']), 'usage' => dir_size($dir) + array_sum($cards) + array_sum($st['shares'] ?? []) + array_sum($st['rosters'] ?? []), 'quota' => QUOTA,
+        'owner' => $isOwner, 'open' => !empty($cfg['open']), 'usage' => used($dir, $st), 'quota' => QUOTA,
         'cards' => ['count' => count($cards), 'bytes' => array_sum($cards)], 'salt' => $st['salt']];
     if ($isOwner) {   // traffic on card.php over the last 30 days (all keys; written by card.php)
         $views = 0; $sent = 0; $cut = date('Y-m-d', time() - 30 * 86400);
@@ -221,13 +225,13 @@ case 'put': {
         $st['items'][$k] = ['t' => (float)$it['t'], 'v' => $v, 'r' => ++$rev];
     }
     $st['rev'] = $rev;
-    if (strlen(json_encode($st, JF)) + dir_size($dir) > QUOTA) fail(413, 'Sync storage is full.');
+    if (strlen(json_encode($st, JF)) + used($dir, $st) > QUOTA) fail(413, 'Sync storage is full.');
     jwrite($ST, $st);
     ok(['rev' => $rev, 'rejected' => (object)$rejected]);
 }
 case 'pack_chunk': {
-    $pid = $_GET['id'] ?? ''; $n = $_GET['n'] ?? '';
-    if (!valid_pack_id($pid) || !preg_match('/^\d{1,6}$/', (string)$n)) fail(400, 'bad chunk');
+    $pid = $_GET['id'] ?? ''; $n = str($_GET['n'] ?? '');
+    if (!valid_pack_id($pid) || !preg_match('/^\d{1,6}$/', $n)) fail(400, 'bad chunk');
     $f = "$dir/p-$pid-$n.php";
     if ($method === 'GET') {
         $data = gread($f);
@@ -236,7 +240,7 @@ case 'pack_chunk': {
     }
     $data = file_get_contents('php://input');
     if ($data === false || $data === '' || strlen($data) > CHUNK_MAX) fail(400, 'bad chunk size');
-    if (dir_size($dir) + strlen($data) > QUOTA) fail(413, 'Sync storage is full.');
+    if (used($dir, jread($ST)) + strlen($data) > QUOTA) fail(413, 'Sync storage is full.');
     gwrite($f, $data);
     ok(['ok' => true]);
 }
@@ -281,13 +285,12 @@ case 'card_has': {
     ok(['have' => $have]);
 }
 case 'card_put': {
-    $cid = $_GET['id'] ?? '';
+    $cid = str($_GET['id'] ?? '');
     if (!preg_match('/^[A-Za-z0-9_-]{22}$/', $cid)) fail(400, 'bad card id');
     $data = file_get_contents('php://input');
     if ($data === false || !valid_jpeg($data)) fail(400, 'not a JPG (or larger than 4 MB)');
     $fp = lock($ST); $st = jread($ST);
-    $cardBytes = array_sum($st['cards'] ?? []);
-    if (dir_size($dir) + $cardBytes + strlen($data) > QUOTA) fail(413, 'Sync storage is full.');
+    if (used($dir, $st) - ($st['cards'][$cid] ?? 0) + strlen($data) > QUOTA) fail(413, 'Sync storage is full.');
     pwrite(pic_dir($DATA, 'cards') . "/$cid.jpg", $data);
     $st['cards'][$cid] = strlen($data);
     jwrite($ST, $st);
@@ -317,15 +320,15 @@ case 'share_has': case 'share_put': case 'share_set': case 'share_del': {
         if (!is_string($fid) || !preg_match('/^[a-z0-9-]{1,40}$/', $fid)) fail(400, 'bad picture id');
         $data = file_get_contents('php://input');
         if ($data === false || !valid_jpeg($data)) fail(400, 'not a JPG (or larger than 4 MB)');
-        if (dir_size($dir) + array_sum($st['cards'] ?? []) + array_sum($st['shares'] ?? []) + strlen($data) > QUOTA) fail(413, 'Sync storage is full.');
+        if (used($dir, $st) + strlen($data) > QUOTA) fail(413, 'Sync storage is full.');
         pwrite(pic_dir($DATA, "sessions/$sid") . "/$fid.jpg", $data);
     } else {   // share_set
         $b = body_json(); $pics = [];
-        $title = clip(trim((string)($b['title'] ?? '')), 120) ?: 'Pictures';
+        $title = clip(trim(str($b['title'] ?? '')), 120) ?: 'Pictures';
         foreach (array_slice(is_array($b['pics'] ?? null) ? $b['pics'] : [], 0, 500) as $p) {
             $fid = is_array($p) ? ($p['f'] ?? '') : '';
             if (!is_string($fid) || !preg_match('/^[a-z0-9-]{1,40}$/', $fid) || !is_file("$sd/$fid.jpg")) continue;
-            $pics[] = ['f' => $fid, 'name' => clip(trim((string)($p['name'] ?? '')), 120) ?: 'Picture'];
+            $pics[] = ['f' => $fid, 'name' => clip(trim(str($p['name'] ?? '')), 120) ?: 'Picture'];
         }
         $keep = array_column($pics, 'f');
         foreach (glob("$sd/*.jpg") ?: [] as $f) if (!in_array(basename($f, '.jpg'), $keep, true)) @unlink($f);
@@ -343,21 +346,24 @@ case 'npc_set': case 'npc_del': {
     $rd = "$DATA/rosters/$rid";
     if (!isset($st['rosters'][$rid]) && is_dir($rd)) fail(403, 'This roster belongs to another sync key.');
     if ($a === 'npc_del') {
-        foreach (is_dir($rd) ? scandir($rd) : [] as $f) if (is_file("$rd/$f")) @unlink("$rd/$f");
-        @rmdir($rd);
+        $nfp = is_dir($rd) ? fopen("$rd/notes.lock", 'c') : false; if ($nfp) flock($nfp, LOCK_EX);
+        foreach (is_dir($rd) ? scandir($rd) : [] as $f) if ($f !== 'notes.lock' && is_file("$rd/$f")) @unlink("$rd/$f");
+        if ($nfp) { flock($nfp, LOCK_UN); fclose($nfp); }
+        @unlink("$rd/notes.lock"); @rmdir($rd);
         unset($st['rosters'][$rid]); jwrite($ST, $st);
         ok(['ok' => true]);
     }
     $b = body_json(); $npcs = []; $seed = [];
     foreach (array_slice(is_array($b['npcs'] ?? null) ? $b['npcs'] : [], 0, 1000) as $n) {
         if (!is_array($n) || !is_string($n['id'] ?? null) || !preg_match('/^[A-Za-z0-9_-]{1,40}$/', $n['id'])) continue;
-        $npcs[] = ['id' => $n['id'], 'code' => clip(trim((string)($n['code'] ?? '')), 20), 'name' => clip(trim((string)($n['name'] ?? '')), 120) ?: 'Unnamed',
-            'race' => clip(trim((string)($n['race'] ?? '')), 80), 'location' => clip(trim((string)($n['location'] ?? '')), 120)];
-        $seed[$n['id']] = clip((string)($n['player'] ?? ''), 4000);
+        $npcs[] = ['id' => $n['id'], 'code' => clip(trim(str($n['code'] ?? '')), 20), 'name' => clip(trim(str($n['name'] ?? '')), 120) ?: 'Unnamed',
+            'race' => clip(trim(str($n['race'] ?? '')), 80), 'location' => clip(trim(str($n['location'] ?? '')), 120)];
+        $seed[$n['id']] = clip(str($n['player'] ?? ''), 4000);
     }
+    if (used($dir, $st) - ($st['rosters'][$rid] ?? 0) + strlen(json_encode($npcs, JF)) + strlen(json_encode($seed, JF)) > QUOTA) fail(413, 'Sync storage is full.');
     if (!is_dir($rd)) { if (!@mkdir($rd, 0700, true)) fail(500, 'cannot create the roster folder'); @file_put_contents("$rd/index.html", ''); @file_put_contents("$DATA/rosters/index.html", ''); }
     $put = function (string $f, array $j) use ($rd) { $tmp = "$rd/.tmp-" . bin2hex(random_bytes(4)); if (file_put_contents($tmp, json_encode($j, JF)) === false || !rename($tmp, "$rd/$f")) { @unlink($tmp); fail(500, 'cannot write the roster'); } };
-    $put('roster.json', ['title' => clip(trim((string)($b['title'] ?? '')), 120) ?: 'NPCs', 'npcs' => $npcs, 't' => time()]);
+    $put('roster.json', ['title' => clip(trim(str($b['title'] ?? '')), 120) ?: 'NPCs', 'npcs' => $npcs, 't' => time()]);
     $nfp = fopen("$rd/notes.lock", 'c'); if ($nfp) flock($nfp, LOCK_EX);   // npcs.php writes notes under the same lock
     $old = json_decode((string)@file_get_contents("$rd/notes.json"), true); if (!is_array($old)) $old = [];
     $notes = [];

@@ -912,6 +912,10 @@ body.mob .ppshare{flex-direction:column}
 body.mob .npcf{grid-template-columns:1fr}
 .npcp input:not([type]),.npcdlg input:not([type]),.npcdlg textarea{background:var(--panel);border:1px solid var(--line2);color:var(--ink);padding:8px 10px;border-radius:4px;font:inherit;font-size:15px;outline:none}
 .npcp input:not([type]):focus,.npcdlg input:focus,.npcdlg textarea:focus{border-color:var(--accent)}
+.npchist{margin-top:10px;font-size:13px}.npchist summary{cursor:pointer;color:var(--ink2)}
+.npch{border-top:1px solid var(--line);padding:6px 0}.npch>div{display:flex;align-items:center;gap:8px;color:var(--ink2)}.npch>div span{flex:1}
+.npch pre{white-space:pre-wrap;font:inherit;margin:4px 0 0;max-height:120px;overflow:auto}
+.npcdlg .dlg-b{max-height:calc(100vh - 36px);overflow:auto}
 
 /* =================== VANADIUM — clean app theme (overrides) =================== */
 :root, html[data-theme=light]{
@@ -1463,6 +1467,6 @@ body.mob #syssel{max-width:90px;padding:4px 20px 4px 8px;font-size:12px;margin:0
 <div id="roller"></div><!-- the game system's dice roller (SYS.roller), mounted at startup -->
 <div id="hov"></div>
 <div id="toast"></div>
-<script src="sync.js?v=2224067f37" data-v="2224067f37"></script><!-- pulls synced data first, then loads app.js -->
+<script src="sync.js?v=56bb09783d" data-v="56bb09783d"></script><!-- pulls synced data first, then loads app.js -->
 </body>
 </html>

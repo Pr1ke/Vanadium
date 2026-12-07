@@ -7,6 +7,7 @@ default), name, race, location, GM notes and player notes; search filters the ta
 link; a player browser (no key, no data) sees ID, name, race, location and the player notes but never the GM
 notes, and saves notes with a plain form. The GM sees the players' notes; a note the GM changes reaches the
 players; two players saving at once keep both texts; deleting an NPC removes it from the players' page;
+an overwritten note can be restored from "Earlier versions"; "New link" retires the old link;
 "Stop sharing" makes the page say so. 5e has the roster too (its own, under Game Master).
 Prints PASS/FAIL per check; exits 1 on any failure.
 """
@@ -109,6 +110,26 @@ async def main():
             check('new NPCs appear on the players\' page (with their notes), deleted ones are gone', names == ['#001Mara Quill', '#003Old Tam'] and await P.input_value('section:nth-of-type(2) textarea') == 'Ferryman' and 'knows the way' not in await P.content(), names)
             await P.goto(url + '&q=ferry')
             check('player page: search', await P.evaluate("[...document.querySelectorAll('section h2')].map(h => h.textContent)") == ['#003Old Tam'])
+            # vandalism: someone overwrites Mara's notes; the GM gets the old text back from "Earlier versions"
+            await P.goto(url)
+            await P.fill(f'#n-{mid} textarea', 'lol'); await P.click(f'#n-{mid} button'); await P.wait_for_load_state('load')
+            await G.click('#npc-refresh'); await G.wait_for_timeout(1500)
+            check('an overwritten note reaches the GM…', (await R())['list'][0]['player'] == 'lol')
+            await G.click(f'#npc-list tr[data-ni="{mid}"]'); await G.wait_for_selector('.npcdlg')
+            hist = await G.evaluate("[...document.querySelectorAll('.npch pre')].map(p => p.textContent)")
+            check('…but the editor keeps earlier versions of the player notes', hist[:1] == ['Paid in full.'] and len(hist) >= 2, hist)
+            await G.click('.npchist summary'); await G.click('[data-hr="0"]'); await G.click('#nf-ok')
+            await G.wait_for_timeout(300); await G.wait_for_function("document.querySelector('#npc-status')?.textContent.includes('up to date')", timeout=30000)
+            await P.reload()
+            check('"Use this" puts the old text back, for the players too', await P.input_value(f'#n-{mid} textarea') == 'Paid in full.')
+            # a new link: the old one stops working, notes are kept
+            old = url
+            await G.click('#npc-new'); await G.click('[data-r="1"]')
+            await G.wait_for_function("(o => document.querySelector('#npc-open')?.href !== o && document.querySelector('#npc-status')?.textContent.includes('up to date'))(" + json.dumps(old) + ")", timeout=30000)
+            url = await G.get_attribute('#npc-open', 'href')
+            await P.goto(old); gone = 'isn’t shared' in await P.inner_text('h1')
+            await P.goto(url)
+            check('"New link": the old link stops working; the new one has everyone and the notes', url != old and gone and await P.input_value(f'#n-{mid} textarea') == 'Paid in full.' and await P.evaluate("[...document.querySelectorAll('section h2')].map(h => h.textContent)") == ['#001Mara Quill', '#003Old Tam'], (url, old, gone))
             # the rest of the GM's data never went to the server
             data = ''.join(open(os.path.join(dp, f), encoding='utf-8', errors='replace').read() for dp, _, fs in os.walk(os.path.join(root, '.vanadium-data', 'rosters')) for f in fs)
             check('the roster on the server has no GM notes', 'smuggling' not in data and 'knows the way' not in data and 'Mara Quill' in data)

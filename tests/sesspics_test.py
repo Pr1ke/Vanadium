@@ -95,6 +95,13 @@ async def main():
             pdfp = str(await (await dl.value).path()); raw = open(pdfp, 'rb').read()
             pt = subprocess.run(['node', os.path.join(HERE, 'pdftext.mjs'), pdfp], capture_output=True, text=True, encoding='utf-8', cwd=HERE).stdout
             check('PDF: the QR code line, the link and both pictures', 'Scan to see and download these pictures' in pt and 'pics.php?s=' in pt and 'Tavern' in pt and raw.count(b'/Subtype /Image') >= 2, repr(pt[:600]) + ' images=' + str(raw.count(b'/Subtype /Image')))
+            old = url
+            await G.click('#pp-new'); await G.click('[data-r="1"]')
+            await G.wait_for_function("(o => document.querySelector('#pp-open')?.href !== o && document.querySelector('#pp-status')?.textContent.includes('up to date'))(" + repr(old) + ")", timeout=30000)
+            url = await G.get_attribute('#pp-open', 'href')
+            await P.goto(old); gone = 'aren’t shared' in await P.inner_text('h1')
+            await P.goto(url); figs = await P.evaluate("[...document.querySelectorAll('figcaption b')].map(b => b.textContent)")
+            check('"New link": the old link stops working, the new one shows the pictures', url != old and gone and figs == ['Tavern', 'The Miller'], (gone, figs))
             await G.click('#pp-stop'); await G.click('[data-r="1"]'); await G.wait_for_timeout(1200)
             await P.reload()
             check('stop sharing: the players\' page says it isn\'t shared any more', 'aren’t shared' in await P.inner_text('h1') and await G.evaluate("!!document.querySelector('#pp-share')"))

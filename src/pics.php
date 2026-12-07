@@ -10,6 +10,7 @@
  * Files: .vanadium-data/pictures/sessions/<id>/<pic>.jpg and share.json ({title, pics:[{f, name}], t}).
  * Ids are 22 random-looking characters derived from the Game Master's private key: they can't be guessed or listed.
  */
+@ini_set('display_errors', '0');   // never show visitors PHP warnings (they contain server paths)
 header('X-Content-Type-Options: nosniff');
 header('Referrer-Policy: no-referrer');
 header('X-Robots-Tag: noindex, nofollow');

@@ -1,5 +1,6 @@
 // ---------- "Player pictures" in a session (core: every game system) ----------
-// One item per session, type 'pics': {pics: [{id, src: 'vimg:<id>', name}], shared, shareId, shareSig}.
+// One item per session, type 'pics': {pics: [{id, src: 'vimg:<id>', name}], shared, shareId, shareSig, gen}.
+// gen is bumped by "New link" (a new shareId; the old link stops working).
 // Pictures are stored like pictures in pages (VIMG / IndexedDB, synced with the books), up to 2400 px so maps
 // stay readable. Sharing needs sync: the pictures go through sync.php (share_*) to
 // .vanadium-data/pictures/sessions/<shareId>/ and players open pics.php?s=<shareId> (one QR code per session).
@@ -11,7 +12,7 @@ let picsCur = null;   // {S, d} while a "Player pictures" page is open (for past
 const picsUrl = sid => { const u = new URL('pics.php', location.href); u.hash = ''; u.search = '?s=' + sid; return u.href; };
 const picsSig = (S, d) => JSON.stringify([S.name, (d.pics || []).map(p => [p.src, p.name])]);
 const picsOn = () => !!(window.VSync && VSync.status().enabled);
-async function picsShareId(S) { return cardImageId(await VSync.cardSalt(), 'session-pictures\n' + S.id); }
+async function picsShareId(S, d) { return cardImageId(await VSync.cardSalt(), 'session-pictures\n' + S.id + (d && d.gen ? '\n' + d.gen : '')); }
 const picsShown = d => picsCur && picsCur.d === d && $('#pp-grid');
 
 function picsStatusHtml(S, d) {
@@ -27,7 +28,7 @@ function picsHtml(S, d, top) {
   else if (!d.shared) share = `<div class="ppsh"><p>Your players scan one QR code to see and download these pictures. Anyone with the code or link can see them.</p><div class="row"><button class="btn" id="pp-share" ${list.length ? '' : 'disabled'}>Share with players</button></div></div>`;
   else share = `<div class="ppqr" id="pp-qr" title="QR code for the players’ page"></div><div class="ppsh"><p><b>Shared with players.</b> <span id="pp-status">${picsStatusHtml(S, d)}</span></p>
     <p class="note">Players scan the code or open the link. Changes here update their page. The PDF button prints the code with the pictures.</p>
-    <div class="row"><a class="btn ghost sm" id="pp-open" target="_blank" rel="noopener">Open players’ page</a><button class="btn ghost sm" id="pp-copy">Copy link</button><button class="btn ghost sm danger" id="pp-stop">Stop sharing</button></div></div>`;
+    <div class="row"><a class="btn ghost sm" id="pp-open" target="_blank" rel="noopener">Open players’ page</a><button class="btn ghost sm" id="pp-copy">Copy link</button><button class="btn ghost sm" id="pp-new" title="If the link got to people who shouldn’t have it">New link</button><button class="btn ghost sm danger" id="pp-stop">Stop sharing</button></div></div>`;
   return top + `<div class="ppshare">${share}</div>
     <div class="ppdrop" id="pp-drop"><b>Add pictures:</b> paste (Ctrl+V), drop them here or <button class="btn ghost sm" id="pp-add">choose files</button><input type="file" id="pp-file" accept="image/*" multiple hidden></div>
     <div class="ppgrid" id="pp-grid">${list.map((p, i) => { const src = mdImgSrc(p.src); return `<figure class="ppf">${src ? `<img src="${src}" alt="">` : '<div class="mdimg-miss">Not on this device yet (it arrives with sync)</div>'}
@@ -61,19 +62,24 @@ function wirePics(S, d) {
   $$('[data-px]').forEach(b => b.onclick = async () => { const p = d.pics[+b.dataset.px]; if (p && await confirmSheet(`Remove “${p.name}”${d.shared ? ' (also from the players’ page)' : ''}?`, 'Remove')) { d.pics.splice(d.pics.indexOf(p), 1); picsChanged(S, d); } });
   if ($('#pp-share')) $('#pp-share').onclick = async () => {
     const b = $('#pp-share'); b.disabled = true; b.textContent = 'Sharing…';
-    try { d.shareId = await picsShareId(S); d.shared = true; saveSessions(); sessionPage(S.id, d.id); await picsSync(S, d); }
+    try { d.shareId = await picsShareId(S, d); d.shared = true; saveSessions(); sessionPage(S.id, d.id); await picsSync(S, d); }
     catch (e) { toast(esc(e.message || e), 6000); picsRedraw(S, d); }
   };
   if (d.shared) {
     const fill = sid => { const url = picsUrl(sid); if ($('#pp-open')) $('#pp-open').href = url; if ($('#pp-copy')) $('#pp-copy').onclick = async () => { try { await navigator.clipboard.writeText(url); toast('Link copied'); } catch (e) { prompt('Copy this link:', url); } };
       loadQr().then(() => { const el = $('#pp-qr'); if (!el) return; const qr = qrcode(0, 'M'); qr.addData(url); qr.make(); el.innerHTML = qr.createSvgTag({ cellSize: 4, margin: 2, scalable: true }); }).catch(() => { }); };
-    if (d.shareId) fill(d.shareId); else if (picsOn()) picsShareId(S).then(sid => { d.shareId = sid; saveSessions(); fill(sid); }).catch(() => { });
+    if (d.shareId) fill(d.shareId); else if (picsOn()) picsShareId(S, d).then(sid => { d.shareId = sid; saveSessions(); fill(sid); }).catch(() => { });
     if ($('#pp-stop')) $('#pp-stop').onclick = async () => {
       if (!await confirmSheet('Stop sharing these pictures? The players’ page and its QR code stop working (sharing again later gives the same code).', 'Stop sharing')) return;
       try { if (d.shareId) await VSync.shareDel(d.shareId); d.shared = false; delete d.shareSig; saveSessions(); sessionPage(S.id, d.id); toast('No longer shared'); }
       catch (e) { toast(esc(e.message || e), 6000); }
     };
     if ($('#pp-retry')) $('#pp-retry').onclick = () => picsSync(S, d);
+    if ($('#pp-new')) $('#pp-new').onclick = async () => {
+      if (!await confirmSheet('Make a new link and QR code? The old ones stop working at once: only people you give the new code to can see these pictures.', 'New link')) return;
+      try { if (d.shareId) await VSync.shareDel(d.shareId); d.gen = (d.gen || 0) + 1; d.shareId = await picsShareId(S, d); delete d.shareSig; saveSessions(); sessionPage(S.id, d.id); await picsSync(S, d); toast('New link ready. The old link no longer works.', 4000); }
+      catch (e) { toast(esc(e.message || e), 6000); }
+    };
     const st = picsState[d.id] || {};
     if (picsOn() && !st.busy && !st.err && d.shareSig !== picsSig(S, d)) picsSchedule(S, d, 300);
   }
@@ -94,7 +100,7 @@ async function picsSync(S, d) {
   const show = () => { const s = picsShown(d) && $('#pp-status'); if (s) { s.innerHTML = picsStatusHtml(S, d); const r = $('#pp-retry'); if (r) r.onclick = () => picsSync(S, d); } };
   Object.assign(st, { busy: true, err: '', done: 0, total: 0 }); show();
   try {
-    const sid = d.shareId || (d.shareId = await picsShareId(S)), sig = picsSig(S, d);
+    const sid = d.shareId || (d.shareId = await picsShareId(S, d)), sig = picsSig(S, d);
     const have = new Set(await V.shareHas(sid)), missing = [];
     const send = (d.pics || []).filter(p => /^vimg:/.test(p.src) && !have.has(p.src.slice(5)));
     st.total = send.length; show();
