@@ -10,7 +10,7 @@ const saveSessions = () => store.set('sessions', SESSIONS);
 const sessById = id => SESSIONS.find(s => s.id === id);
 const SESS_PAGE = { icon: '📝', label: 'Page' };
 const SESS_FOLDER = { icon: '📁', label: 'Folder' };
-const sessKind = t => t === 'page' ? SESS_PAGE : t === 'folder' ? SESS_FOLDER : ((SYS.session || {}).kinds || {})[t] || { icon: '•', label: t };
+const sessKind = t => t === 'page' ? SESS_PAGE : t === 'folder' ? SESS_FOLDER : t === 'pics' ? SESS_PICS : ((SYS.session || {}).kinds || {})[t] || { icon: '•', label: t };
 const sessKinds = () => Object.entries((SYS.session || {}).kinds || {});
 const today = () => new Date().toISOString().slice(0, 10);
 const isFolder = d => d.type === 'folder';
@@ -51,7 +51,7 @@ function sessionPage(sid, did) {
     ${rows.map(([x, depth]) => { const i = S.docs.indexOf(x), cur = d && d.id === x.id ? 'cur' : ''; return isFolder(x)
       ? `<div class="sdoc sfold ${cur}"${sessDepth(depth)}><button class="sfold-t" data-ftog="${x.id}" title="${x.collapsed ? 'Open' : 'Close'} folder" aria-expanded="${!x.collapsed}">${x.collapsed ? '▸' : '▾'}</button><a href="#session--${S.id}--${x.id}"><span class="di">${x.collapsed ? '📁' : '📂'}</span>${esc(x.title || 'Folder')}<small>${sessCount(S, x.id)}</small></a>${mv(i)}</div>`
       : `<div class="sdoc ${cur}"${sessDepth(depth)}><a href="#session--${S.id}--${x.id}"><span class="di">${sessKind(x.type).icon}</span>${esc(x.title || sessKind(x.type).label)}</a>${mv(i)}</div>`; }).join('')}
-    <div class="sadd"><b>Add${hereF ? ` <span class="sadd-in">to 📁 ${esc(hereF.title)}</span>` : ''}</b><button class="btn ghost sm" data-add="page">📝 Page</button>${sessKinds().map(([t, k]) => `<button class="btn ghost sm" data-add="${t}">${k.addLabel}</button>`).join('')}<button class="btn ghost sm" data-add="folder">📁 Folder</button></div>
+    <div class="sadd"><b>Add${hereF ? ` <span class="sadd-in">to 📁 ${esc(hereF.title)}</span>` : ''}</b><button class="btn ghost sm" data-add="page">📝 Page</button>${sessKinds().map(([t, k]) => `<button class="btn ghost sm" data-add="${t}">${k.addLabel}</button>`).join('')}<button class="btn ghost sm" data-add="pics" title="Pictures for your players: one QR code for the whole session">🖼 Player pictures</button><button class="btn ghost sm" data-add="folder">📁 Folder</button></div>
     <div class="sadd"><button class="btn" id="s-export">⬇ Export this session</button><button class="btn ghost sm danger" id="s-del">Delete session</button></div>`;
   let main = '';
   if (!d) {
@@ -65,7 +65,7 @@ function sessionPage(sid, did) {
     <button class="mtoc-btn" id="mtoc"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M4 6h16M4 12h16M4 18h10"/></svg>Session</button></div>`;
   const nv = $('#bnav'); $('#mtoc').onclick = () => { nv.classList.add('on'); showScrim(() => nv.classList.remove('on')); };
   $$('#bnav a').forEach(a => a.addEventListener('click', () => { if (isMob) { nv.classList.remove('on'); hideScrim(); } }));
-  $('#s-name').onchange = e => { S.name = e.target.value || 'Session'; saveSessions(); };
+  $('#s-name').onchange = e => { S.name = e.target.value || 'Session'; saveSessions(); picsSessionRenamed(S); };
   $('#s-date').onchange = e => { S.date = e.target.value; saveSessions(); };
   $$('[data-up],[data-dn]').forEach(b => b.onclick = () => {   // moves among the items in the same folder
     const x = S.docs[+(b.dataset.up ?? b.dataset.dn)], sib = sessChildren(S, sessParent(S, x)), y = sib[sib.indexOf(x) + (b.dataset.up != null ? -1 : 1)];
@@ -74,7 +74,7 @@ function sessionPage(sid, did) {
   $$('[data-ftog]').forEach(b => b.onclick = () => { const f = S.docs.find(x => x.id === b.dataset.ftog); f.collapsed = !f.collapsed; saveSessions(); sessionPage(sid, did); });
   $$('[data-add]').forEach(b => b.onclick = () => sessAdd(S, b.dataset.add, here));
   $('#s-export').onclick = () => exportSession(S, $('#s-export'));
-  $('#s-del').onclick = async () => { if (await confirmSheet(`Delete “${S.name}” and everything in it?`, 'Delete')) { SESSIONS = SESSIONS.filter(x => x !== S); saveSessions(); go('sessions'); } };
+  $('#s-del').onclick = async () => { if (await confirmSheet(`Delete “${S.name}” and everything in it?`, 'Delete')) { S.docs.forEach(picsUnshare); SESSIONS = SESSIONS.filter(x => x !== S); saveSessions(); go('sessions'); } };
   if (!d) party.forEach(f => { const el = $('#s-' + f.id); el.onchange = () => { S[f.key] = Math.max(f.min, +el.value || 0); saveSessions(); }; });
   if (d) wireSessDoc(S, d);
   document.title = (d ? d.title + ' · ' : '') + S.name + ' — Vanadium';
@@ -95,6 +95,7 @@ function sessDocHtml(S, d) {
       <p class="note">Markdown: <code># Heading</code>, <code>**bold**</code>, <code>*italic*</code>, <code>- list</code>, <code>1. list</code>, <code>- [ ] checkbox</code>, <code>&gt; read-aloud</code>, <code>| tables |</code>, <code>---</code>, <code>[link](https://…)</code>. <b>Pictures:</b> paste or drop them into the text, or use 🖼 Picture.</p>`;
     return top + `<div class="rd mdview">${mdHtml(d.md) || '<p class="note">Empty page. Click Edit to write.</p>'}</div>`;
   }
+  if (d.type === 'pics') return picsHtml(S, d, top);
   const k = sessKind(d.type);
   return k.html ? k.html(S, d, top) : top + `<div class="empty">This item type isn’t available in ${esc(SYS.name)}.</div>`;
 }
@@ -111,7 +112,7 @@ function wireSessDoc(S, d) {
       if (!await confirmSheet(`Remove the folder “${d.title}”?${kids.length ? ` The ${kids.length} item${kids.length === 1 ? '' : 's'} in it move up one level.` : ''}`, 'Remove folder')) return;
       kids.forEach(x => { if (up) x.parent = up; else delete x.parent; });
     } else if (!await confirmSheet(`Remove “${d.title}” from this session?`, 'Remove')) return;
-    S.docs = S.docs.filter(x => x !== d); saveSessions(); go('session--' + S.id + (up ? '--' + up : ''));
+    picsUnshare(d); S.docs = S.docs.filter(x => x !== d); saveSessions(); go('session--' + S.id + (up ? '--' + up : ''));
   };
   if ($('#d-move')) $('#d-move').onchange = e => { if (e.target.value) d.parent = e.target.value; else delete d.parent; saveSessions(); sessionPage(S.id, d.id); };
   $('#d-pdf').onclick = () => runPdfJob($('#d-pdf'), 'PDF', async () => { const b = await docPdf(S, d); if (b) await deliverFile(pdfFileName(d.title), new Blob([b], { type: 'application/pdf' })); else toast(isFolder(d) ? 'Nothing in this folder to print.' : 'Nothing to print.'); });
@@ -134,6 +135,7 @@ function wireSessDoc(S, d) {
     ta.addEventListener('drop', e => { const fs = [...(e.dataTransfer?.files || [])]; if (fs.some(f => /^image\//.test(f.type))) { e.preventDefault(); addPics(fs); } });
     if ($('#d-img')) { $('#d-img').onclick = () => $('#d-imgf').click(); $('#d-imgf').onchange = e => { addPics(e.target.files); e.target.value = ''; }; }
   }
+  if (d.type === 'pics') wirePics(S, d);
   if (k.wire) k.wire(S, d);
 }
 function pickerSheet(title, items, onPick) { // items: [{id, name, sub, group}]
@@ -155,6 +157,7 @@ function sessAdd(S, type, parent) {
   };
   if (type === 'folder') return add({ type: 'folder', title: 'New folder' });
   if (type === 'page') return add({ type: 'page', title: 'New page', md: '# New page\n\n' });
+  if (type === 'pics') { const ex = S.docs.find(x => x.type === 'pics'); return ex ? go('session--' + S.id + '--' + ex.id) : add({ type: 'pics', title: 'Player pictures', pics: [] }); }
   const k = sessKind(type); if (k.add) k.add(S, add);
 }
 async function docPdf(S, d) {
@@ -163,6 +166,7 @@ async function docPdf(S, d) {
     return parts.length ? mergePdfs(parts, d.title) : null;
   }
   if (d.type === 'page') return buildMarkdownPdf(d.title, d.md, S.name);
+  if (d.type === 'pics') return picsPdf(S, d);
   const k = sessKind(d.type); return k.pdf ? k.pdf(S, d) : null;
 }
 async function exportSession(S, btn) {
@@ -189,13 +193,13 @@ async function exportSession(S, btn) {
 }
 
 // ---- pictures in pages ----
-// Shrunk to at most 1600 px and saved as JPEG (small, and PDFs can embed it), white behind transparent parts.
-async function sessSaveImage(file) {
+// Shrunk to at most 1600 px (player pictures: 2400) and saved as JPEG (small, and PDFs can embed it), white behind transparent parts.
+async function sessSaveImage(file, max = 1600, quality = 0.85) {
   const bmp = await createImageBitmap(file);
-  const k = Math.min(1, 1600 / Math.max(bmp.width, bmp.height)), c = document.createElement('canvas');
+  const k = Math.min(1, max / Math.max(bmp.width, bmp.height)), c = document.createElement('canvas');
   c.width = Math.max(1, Math.round(bmp.width * k)); c.height = Math.max(1, Math.round(bmp.height * k));
   const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(bmp, 0, 0, c.width, c.height);
-  const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.85));
+  const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', quality));
   const data = await new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = () => rej(fr.error); fr.readAsDataURL(blob); });
   const id = 'vimg-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8), t = Date.now();
   VIMG[id] = data; VIMG_T[id] = t;

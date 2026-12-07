@@ -1183,7 +1183,7 @@ function classIndex() {
 window.__stSave = (name, blob) => deliverFile(name, blob);
 window.__stGotoPage = pg => gotoPage(String(pg));
 function respitePage() {
-  $('#main').innerHTML = `<div class="resp"><div class="resp-bar"><b>Respite &amp; Downtime</b><span class="sp"></span><span class="rlinks">Rules: <a href="#book--heroes--the-basics--respite">Respite</a> · <a href="#book--heroes--downtime-projects">Downtime projects</a> · <a href="#book--heroes--rewards--renown">Renown &amp; followers</a></span></div><iframe id="respframe" src="respite.html?v=7a999b3c2f" title="Respite: a Draw Steel downtime companion"></iframe></div>`;
+  $('#main').innerHTML = `<div class="resp"><div class="resp-bar"><b>Respite &amp; Downtime</b><span class="sp"></span><span class="rlinks">Rules: <a href="#book--heroes--the-basics--respite">Respite</a> · <a href="#book--heroes--downtime-projects">Downtime projects</a> · <a href="#book--heroes--rewards--renown">Renown &amp; followers</a></span></div><iframe id="respframe" src="respite.html?v=80db921dd4" title="Respite: a Draw Steel downtime companion"></iframe></div>`;
   document.title = 'Respite — Vanadium';
 }
 
@@ -4603,7 +4603,7 @@ const saveSessions = () => store.set('sessions', SESSIONS);
 const sessById = id => SESSIONS.find(s => s.id === id);
 const SESS_PAGE = { icon: '📝', label: 'Page' };
 const SESS_FOLDER = { icon: '📁', label: 'Folder' };
-const sessKind = t => t === 'page' ? SESS_PAGE : t === 'folder' ? SESS_FOLDER : ((SYS.session || {}).kinds || {})[t] || { icon: '•', label: t };
+const sessKind = t => t === 'page' ? SESS_PAGE : t === 'folder' ? SESS_FOLDER : t === 'pics' ? SESS_PICS : ((SYS.session || {}).kinds || {})[t] || { icon: '•', label: t };
 const sessKinds = () => Object.entries((SYS.session || {}).kinds || {});
 const today = () => new Date().toISOString().slice(0, 10);
 const isFolder = d => d.type === 'folder';
@@ -4644,7 +4644,7 @@ function sessionPage(sid, did) {
     ${rows.map(([x, depth]) => { const i = S.docs.indexOf(x), cur = d && d.id === x.id ? 'cur' : ''; return isFolder(x)
       ? `<div class="sdoc sfold ${cur}"${sessDepth(depth)}><button class="sfold-t" data-ftog="${x.id}" title="${x.collapsed ? 'Open' : 'Close'} folder" aria-expanded="${!x.collapsed}">${x.collapsed ? '▸' : '▾'}</button><a href="#session--${S.id}--${x.id}"><span class="di">${x.collapsed ? '📁' : '📂'}</span>${esc(x.title || 'Folder')}<small>${sessCount(S, x.id)}</small></a>${mv(i)}</div>`
       : `<div class="sdoc ${cur}"${sessDepth(depth)}><a href="#session--${S.id}--${x.id}"><span class="di">${sessKind(x.type).icon}</span>${esc(x.title || sessKind(x.type).label)}</a>${mv(i)}</div>`; }).join('')}
-    <div class="sadd"><b>Add${hereF ? ` <span class="sadd-in">to 📁 ${esc(hereF.title)}</span>` : ''}</b><button class="btn ghost sm" data-add="page">📝 Page</button>${sessKinds().map(([t, k]) => `<button class="btn ghost sm" data-add="${t}">${k.addLabel}</button>`).join('')}<button class="btn ghost sm" data-add="folder">📁 Folder</button></div>
+    <div class="sadd"><b>Add${hereF ? ` <span class="sadd-in">to 📁 ${esc(hereF.title)}</span>` : ''}</b><button class="btn ghost sm" data-add="page">📝 Page</button>${sessKinds().map(([t, k]) => `<button class="btn ghost sm" data-add="${t}">${k.addLabel}</button>`).join('')}<button class="btn ghost sm" data-add="pics" title="Pictures for your players: one QR code for the whole session">🖼 Player pictures</button><button class="btn ghost sm" data-add="folder">📁 Folder</button></div>
     <div class="sadd"><button class="btn" id="s-export">⬇ Export this session</button><button class="btn ghost sm danger" id="s-del">Delete session</button></div>`;
   let main = '';
   if (!d) {
@@ -4658,7 +4658,7 @@ function sessionPage(sid, did) {
     <button class="mtoc-btn" id="mtoc"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M4 6h16M4 12h16M4 18h10"/></svg>Session</button></div>`;
   const nv = $('#bnav'); $('#mtoc').onclick = () => { nv.classList.add('on'); showScrim(() => nv.classList.remove('on')); };
   $$('#bnav a').forEach(a => a.addEventListener('click', () => { if (isMob) { nv.classList.remove('on'); hideScrim(); } }));
-  $('#s-name').onchange = e => { S.name = e.target.value || 'Session'; saveSessions(); };
+  $('#s-name').onchange = e => { S.name = e.target.value || 'Session'; saveSessions(); picsSessionRenamed(S); };
   $('#s-date').onchange = e => { S.date = e.target.value; saveSessions(); };
   $$('[data-up],[data-dn]').forEach(b => b.onclick = () => {   // moves among the items in the same folder
     const x = S.docs[+(b.dataset.up ?? b.dataset.dn)], sib = sessChildren(S, sessParent(S, x)), y = sib[sib.indexOf(x) + (b.dataset.up != null ? -1 : 1)];
@@ -4667,7 +4667,7 @@ function sessionPage(sid, did) {
   $$('[data-ftog]').forEach(b => b.onclick = () => { const f = S.docs.find(x => x.id === b.dataset.ftog); f.collapsed = !f.collapsed; saveSessions(); sessionPage(sid, did); });
   $$('[data-add]').forEach(b => b.onclick = () => sessAdd(S, b.dataset.add, here));
   $('#s-export').onclick = () => exportSession(S, $('#s-export'));
-  $('#s-del').onclick = async () => { if (await confirmSheet(`Delete “${S.name}” and everything in it?`, 'Delete')) { SESSIONS = SESSIONS.filter(x => x !== S); saveSessions(); go('sessions'); } };
+  $('#s-del').onclick = async () => { if (await confirmSheet(`Delete “${S.name}” and everything in it?`, 'Delete')) { S.docs.forEach(picsUnshare); SESSIONS = SESSIONS.filter(x => x !== S); saveSessions(); go('sessions'); } };
   if (!d) party.forEach(f => { const el = $('#s-' + f.id); el.onchange = () => { S[f.key] = Math.max(f.min, +el.value || 0); saveSessions(); }; });
   if (d) wireSessDoc(S, d);
   document.title = (d ? d.title + ' · ' : '') + S.name + ' — Vanadium';
@@ -4688,6 +4688,7 @@ function sessDocHtml(S, d) {
       <p class="note">Markdown: <code># Heading</code>, <code>**bold**</code>, <code>*italic*</code>, <code>- list</code>, <code>1. list</code>, <code>- [ ] checkbox</code>, <code>&gt; read-aloud</code>, <code>| tables |</code>, <code>---</code>, <code>[link](https://…)</code>. <b>Pictures:</b> paste or drop them into the text, or use 🖼 Picture.</p>`;
     return top + `<div class="rd mdview">${mdHtml(d.md) || '<p class="note">Empty page. Click Edit to write.</p>'}</div>`;
   }
+  if (d.type === 'pics') return picsHtml(S, d, top);
   const k = sessKind(d.type);
   return k.html ? k.html(S, d, top) : top + `<div class="empty">This item type isn’t available in ${esc(SYS.name)}.</div>`;
 }
@@ -4704,7 +4705,7 @@ function wireSessDoc(S, d) {
       if (!await confirmSheet(`Remove the folder “${d.title}”?${kids.length ? ` The ${kids.length} item${kids.length === 1 ? '' : 's'} in it move up one level.` : ''}`, 'Remove folder')) return;
       kids.forEach(x => { if (up) x.parent = up; else delete x.parent; });
     } else if (!await confirmSheet(`Remove “${d.title}” from this session?`, 'Remove')) return;
-    S.docs = S.docs.filter(x => x !== d); saveSessions(); go('session--' + S.id + (up ? '--' + up : ''));
+    picsUnshare(d); S.docs = S.docs.filter(x => x !== d); saveSessions(); go('session--' + S.id + (up ? '--' + up : ''));
   };
   if ($('#d-move')) $('#d-move').onchange = e => { if (e.target.value) d.parent = e.target.value; else delete d.parent; saveSessions(); sessionPage(S.id, d.id); };
   $('#d-pdf').onclick = () => runPdfJob($('#d-pdf'), 'PDF', async () => { const b = await docPdf(S, d); if (b) await deliverFile(pdfFileName(d.title), new Blob([b], { type: 'application/pdf' })); else toast(isFolder(d) ? 'Nothing in this folder to print.' : 'Nothing to print.'); });
@@ -4727,6 +4728,7 @@ function wireSessDoc(S, d) {
     ta.addEventListener('drop', e => { const fs = [...(e.dataTransfer?.files || [])]; if (fs.some(f => /^image\//.test(f.type))) { e.preventDefault(); addPics(fs); } });
     if ($('#d-img')) { $('#d-img').onclick = () => $('#d-imgf').click(); $('#d-imgf').onchange = e => { addPics(e.target.files); e.target.value = ''; }; }
   }
+  if (d.type === 'pics') wirePics(S, d);
   if (k.wire) k.wire(S, d);
 }
 function pickerSheet(title, items, onPick) { // items: [{id, name, sub, group}]
@@ -4748,6 +4750,7 @@ function sessAdd(S, type, parent) {
   };
   if (type === 'folder') return add({ type: 'folder', title: 'New folder' });
   if (type === 'page') return add({ type: 'page', title: 'New page', md: '# New page\n\n' });
+  if (type === 'pics') { const ex = S.docs.find(x => x.type === 'pics'); return ex ? go('session--' + S.id + '--' + ex.id) : add({ type: 'pics', title: 'Player pictures', pics: [] }); }
   const k = sessKind(type); if (k.add) k.add(S, add);
 }
 async function docPdf(S, d) {
@@ -4756,6 +4759,7 @@ async function docPdf(S, d) {
     return parts.length ? mergePdfs(parts, d.title) : null;
   }
   if (d.type === 'page') return buildMarkdownPdf(d.title, d.md, S.name);
+  if (d.type === 'pics') return picsPdf(S, d);
   const k = sessKind(d.type); return k.pdf ? k.pdf(S, d) : null;
 }
 async function exportSession(S, btn) {
@@ -4782,13 +4786,13 @@ async function exportSession(S, btn) {
 }
 
 // ---- pictures in pages ----
-// Shrunk to at most 1600 px and saved as JPEG (small, and PDFs can embed it), white behind transparent parts.
-async function sessSaveImage(file) {
+// Shrunk to at most 1600 px (player pictures: 2400) and saved as JPEG (small, and PDFs can embed it), white behind transparent parts.
+async function sessSaveImage(file, max = 1600, quality = 0.85) {
   const bmp = await createImageBitmap(file);
-  const k = Math.min(1, 1600 / Math.max(bmp.width, bmp.height)), c = document.createElement('canvas');
+  const k = Math.min(1, max / Math.max(bmp.width, bmp.height)), c = document.createElement('canvas');
   c.width = Math.max(1, Math.round(bmp.width * k)); c.height = Math.max(1, Math.round(bmp.height * k));
   const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(bmp, 0, 0, c.width, c.height);
-  const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.85));
+  const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', quality));
   const data = await new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = () => rej(fr.error); fr.readAsDataURL(blob); });
   const id = 'vimg-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8), t = Date.now();
   VIMG[id] = data; VIMG_T[id] = t;
@@ -4807,6 +4811,141 @@ async function sessImgSweep() {
     try { await IDB.del(id); } catch (e) { }
     if (window.VSync) VSync.packDeleted(id);
   }
+}
+
+// ---------- "Player pictures" in a session (core: every game system) ----------
+// One item per session, type 'pics': {pics: [{id, src: 'vimg:<id>', name}], shared, shareId, shareSig}.
+// Pictures are stored like pictures in pages (VIMG / IndexedDB, synced with the books), up to 2400 px so maps
+// stay readable. Sharing needs sync: the pictures go through sync.php (share_*) to
+// .vanadium-data/pictures/sessions/<shareId>/ and players open pics.php?s=<shareId> (one QR code per session).
+// shareId = 22 characters from the key's private salt + the session id: the same on every device, unguessable.
+// While shared, every change (add, remove, rename, reorder, session name) updates the players' page.
+const SESS_PICS = { icon: '🖼', label: 'Player pictures', summary: x => { const n = (x.pics || []).length; return ` · ${n} picture${n === 1 ? '' : 's'}${x.shared ? ' · shared with players' : ''}`; } };
+const picsState = {}, picsTimers = {};
+let picsCur = null;   // {S, d} while a "Player pictures" page is open (for pasting anywhere on it)
+const picsUrl = sid => { const u = new URL('pics.php', location.href); u.hash = ''; u.search = '?s=' + sid; return u.href; };
+const picsSig = (S, d) => JSON.stringify([S.name, (d.pics || []).map(p => [p.src, p.name])]);
+const picsOn = () => !!(window.VSync && VSync.status().enabled);
+async function picsShareId(S) { return cardImageId(await VSync.cardSalt(), 'session-pictures\n' + S.id); }
+const picsShown = d => picsCur && picsCur.d === d && $('#pp-grid');
+
+function picsStatusHtml(S, d) {
+  const st = picsState[d.id] || {};
+  if (st.busy) return `Updating the players’ page…${st.total ? ` ${st.done}/${st.total}` : ''}`;
+  if (st.err) return `<span class="pperr">${esc(st.err)}</span> <button class="btn ghost sm" id="pp-retry">Try again</button>`;
+  return d.shareSig === picsSig(S, d) ? 'The players’ page is up to date.' : 'Updating soon…';
+}
+function picsHtml(S, d, top) {
+  const list = d.pics || [];
+  let share;
+  if (!picsOn()) share = `<p class="note">To show these to your players with one QR code, turn on <a href="#sync">sync</a> (it needs this site’s PHP server). Sharing uploads the pictures to the server.</p>`;
+  else if (!d.shared) share = `<div class="ppsh"><p>Your players scan one QR code to see and download these pictures. Anyone with the code or link can see them.</p><div class="row"><button class="btn" id="pp-share" ${list.length ? '' : 'disabled'}>Share with players</button></div></div>`;
+  else share = `<div class="ppqr" id="pp-qr" title="QR code for the players’ page"></div><div class="ppsh"><p><b>Shared with players.</b> <span id="pp-status">${picsStatusHtml(S, d)}</span></p>
+    <p class="note">Players scan the code or open the link. Changes here update their page. The PDF button prints the code with the pictures.</p>
+    <div class="row"><a class="btn ghost sm" id="pp-open" target="_blank" rel="noopener">Open players’ page</a><button class="btn ghost sm" id="pp-copy">Copy link</button><button class="btn ghost sm danger" id="pp-stop">Stop sharing</button></div></div>`;
+  return top + `<div class="ppshare">${share}</div>
+    <div class="ppdrop" id="pp-drop"><b>Add pictures:</b> paste (Ctrl+V), drop them here or <button class="btn ghost sm" id="pp-add">choose files</button><input type="file" id="pp-file" accept="image/*" multiple hidden></div>
+    <div class="ppgrid" id="pp-grid">${list.map((p, i) => { const src = mdImgSrc(p.src); return `<figure class="ppf">${src ? `<img src="${src}" alt="">` : '<div class="mdimg-miss">Not on this device yet (it arrives with sync)</div>'}
+      <input class="ppn" data-pn="${i}" value="${esc(p.name)}" aria-label="Name of the picture" maxlength="120"><div class="ppb"><button class="ibtn" data-pl="${i}" title="Move earlier" ${i ? '' : 'disabled'}>←</button><button class="ibtn" data-pr="${i}" title="Move later" ${i < list.length - 1 ? '' : 'disabled'}>→</button><span></span><button class="ibtn" data-px="${i}" title="Remove">✕</button></div></figure>`; }).join('') || '<div class="empty">No pictures yet. The names you give them are what players see (and the names of their downloads).</div>'}</div>`;
+}
+function picsRedraw(S, d) { if (picsShown(d)) sessionPage(S.id, d.id); }
+function picsChanged(S, d) { saveSessions(); if (d.shared) picsSchedule(S, d); picsRedraw(S, d); }
+async function picsAdd(S, d, files) {
+  const imgs = [...files].filter(f => /^image\//.test(f.type)); if (!imgs.length) return;
+  toast(imgs.length > 1 ? `Adding ${imgs.length} pictures…` : 'Adding picture…', 1500);
+  d.pics = d.pics || [];
+  for (const f of imgs) {
+    let id; try { id = await sessSaveImage(f, 2400, 0.88); } catch (e) { toast('Couldn’t add that picture: ' + esc(e.message || e)); continue; }
+    const base = String(f.name || '').replace(/\.[a-z0-9]+$/i, '').replace(/[_]+/g, ' ').trim();
+    d.pics.push({ id: 'p' + id.slice(5), src: 'vimg:' + id, name: !base || /^(image|clipboard|screenshot)\b/i.test(base) && base.length < 12 ? 'Picture ' + (d.pics.length + 1) : base.slice(0, 120) });
+  }
+  picsChanged(S, d);
+}
+function wirePics(S, d) {
+  picsCur = { S, d };
+  $('#pp-add').onclick = () => $('#pp-file').click();
+  $('#pp-file').onchange = e => { const fs = [...e.target.files]; e.target.value = ''; picsAdd(S, d, fs); };
+  const bm = $('#bmain');
+  bm.addEventListener('dragover', e => { if ([...(e.dataTransfer?.items || [])].some(i => i.kind === 'file')) { e.preventDefault(); $('#pp-drop')?.classList.add('on'); } });
+  bm.addEventListener('dragleave', e => { if (e.target === bm || e.target.id === 'pp-drop') $('#pp-drop')?.classList.remove('on'); });
+  bm.addEventListener('drop', e => { const fs = [...(e.dataTransfer?.files || [])]; if (fs.some(f => /^image\//.test(f.type))) { e.preventDefault(); picsAdd(S, d, fs); } });
+  $$('[data-pn]').forEach(inp => inp.onchange = () => { const p = d.pics[+inp.dataset.pn]; if (!p) return; p.name = inp.value.trim().slice(0, 120) || 'Picture'; saveSessions(); if (d.shared) { picsSchedule(S, d); const s = $('#pp-status'); if (s) s.innerHTML = picsStatusHtml(S, d); } });
+  const swap = (i, j) => { if (j < 0 || j >= d.pics.length) return; [d.pics[i], d.pics[j]] = [d.pics[j], d.pics[i]]; picsChanged(S, d); };
+  $$('[data-pl]').forEach(b => b.onclick = () => swap(+b.dataset.pl, +b.dataset.pl - 1));
+  $$('[data-pr]').forEach(b => b.onclick = () => swap(+b.dataset.pr, +b.dataset.pr + 1));
+  $$('[data-px]').forEach(b => b.onclick = async () => { const p = d.pics[+b.dataset.px]; if (p && await confirmSheet(`Remove “${p.name}”${d.shared ? ' (also from the players’ page)' : ''}?`, 'Remove')) { d.pics.splice(d.pics.indexOf(p), 1); picsChanged(S, d); } });
+  if ($('#pp-share')) $('#pp-share').onclick = async () => {
+    const b = $('#pp-share'); b.disabled = true; b.textContent = 'Sharing…';
+    try { d.shareId = await picsShareId(S); d.shared = true; saveSessions(); sessionPage(S.id, d.id); await picsSync(S, d); }
+    catch (e) { toast(esc(e.message || e), 6000); picsRedraw(S, d); }
+  };
+  if (d.shared) {
+    const fill = sid => { const url = picsUrl(sid); if ($('#pp-open')) $('#pp-open').href = url; if ($('#pp-copy')) $('#pp-copy').onclick = async () => { try { await navigator.clipboard.writeText(url); toast('Link copied'); } catch (e) { prompt('Copy this link:', url); } };
+      loadQr().then(() => { const el = $('#pp-qr'); if (!el) return; const qr = qrcode(0, 'M'); qr.addData(url); qr.make(); el.innerHTML = qr.createSvgTag({ cellSize: 4, margin: 2, scalable: true }); }).catch(() => { }); };
+    if (d.shareId) fill(d.shareId); else if (picsOn()) picsShareId(S).then(sid => { d.shareId = sid; saveSessions(); fill(sid); }).catch(() => { });
+    if ($('#pp-stop')) $('#pp-stop').onclick = async () => {
+      if (!await confirmSheet('Stop sharing these pictures? The players’ page and its QR code stop working (sharing again later gives the same code).', 'Stop sharing')) return;
+      try { if (d.shareId) await VSync.shareDel(d.shareId); d.shared = false; delete d.shareSig; saveSessions(); sessionPage(S.id, d.id); toast('No longer shared'); }
+      catch (e) { toast(esc(e.message || e), 6000); }
+    };
+    if ($('#pp-retry')) $('#pp-retry').onclick = () => picsSync(S, d);
+    const st = picsState[d.id] || {};
+    if (picsOn() && !st.busy && !st.err && d.shareSig !== picsSig(S, d)) picsSchedule(S, d, 300);
+  }
+}
+// paste works anywhere on the page (not only in a text box)
+document.addEventListener('paste', e => {
+  if (!picsCur || !picsShown(picsCur.d)) return;
+  const fs = [...(e.clipboardData?.files || [])]; if (!fs.some(f => /^image\//.test(f.type))) return;
+  e.preventDefault(); picsAdd(picsCur.S, picsCur.d, fs);
+});
+
+function picsSchedule(S, d, ms = 800) { clearTimeout(picsTimers[d.id]); picsTimers[d.id] = setTimeout(() => picsSync(S, d), ms); }
+const picsBlob = dataUrl => { const i = dataUrl.indexOf(','), bin = atob(dataUrl.slice(i + 1)), u = new Uint8Array(bin.length); for (let k = 0; k < bin.length; k++) u[k] = bin.charCodeAt(k); return new Blob([u], { type: 'image/jpeg' }); };
+async function picsSync(S, d) {
+  const V = window.VSync; if (!d.shared || !picsOn()) return;
+  const st = picsState[d.id] = picsState[d.id] || {};
+  if (st.busy) { st.again = true; return; }
+  const show = () => { const s = picsShown(d) && $('#pp-status'); if (s) { s.innerHTML = picsStatusHtml(S, d); const r = $('#pp-retry'); if (r) r.onclick = () => picsSync(S, d); } };
+  Object.assign(st, { busy: true, err: '', done: 0, total: 0 }); show();
+  try {
+    const sid = d.shareId || (d.shareId = await picsShareId(S)), sig = picsSig(S, d);
+    const have = new Set(await V.shareHas(sid)), missing = [];
+    const send = (d.pics || []).filter(p => /^vimg:/.test(p.src) && !have.has(p.src.slice(5)));
+    st.total = send.length; show();
+    for (const p of send) {
+      const data = VIMG[p.src.slice(5)]; if (!data) { missing.push(p.name); continue; }
+      await V.sharePut(sid, p.src.slice(5), picsBlob(data)); st.done++; show();
+    }
+    await V.shareSet(sid, { title: S.name, pics: (d.pics || []).filter(p => /^vimg:/.test(p.src)).map(p => ({ f: p.src.slice(5), name: p.name })) });
+    if (missing.length) st.err = `${missing.length === 1 ? '1 picture isn’t' : missing.length + ' pictures aren’t'} on this device yet (they arrive with sync), so players don’t see ${missing.length === 1 ? 'it' : 'them'} yet.`;
+    else if (picsSig(S, d) === sig) { d.shareSig = sig; saveSessions(); }
+  } catch (e) { st.err = 'Couldn’t update the players’ page: ' + (e.message || e); }
+  st.busy = false; show();
+  if (st.again) { st.again = false; picsSchedule(S, d, 100); }
+  else if (!st.err && d.shareSig !== picsSig(S, d)) picsSchedule(S, d, 300);   // changed while uploading
+}
+// session renamed / deleted, item removed: keep the players' page in step
+function picsSessionRenamed(S) { for (const d of S.docs) if (d.type === 'pics' && d.shared) picsSchedule(S, d); }
+function picsUnshare(d) { if (d && d.type === 'pics' && d.shared && d.shareId && picsOn()) VSync.shareDel(d.shareId).catch(() => { }); }
+
+// PDF: the QR code (when shared), then every picture with its name
+async function picsPdf(S, d) {
+  const list = (d.pics || []).filter(p => mdImgSrc(p.src)); if (!list.length) return null;
+  const w = await makeWriter(d.title); w.newPage(); w.header(d.title, S.name);
+  if (d.shared && d.shareId) {
+    try {
+      await loadQr(); const url = picsUrl(d.shareId), size = 150, x0 = w.MG, y0 = w.y - size;
+      const qr = qrcode(0, 'M'); qr.addData(url); qr.make();
+      const n = qr.getModuleCount(), m = size / (n + 4);
+      for (let r = 0; r < n; r++) for (let c = 0; c < n;) { if (!qr.isDark(r, c)) { c++; continue; } let e = c; while (e < n && qr.isDark(r, e)) e++; w.page.drawRectangle({ x: x0 + (2 + c) * m, y: y0 + size - (2 + r + 1) * m - 0.02, width: (e - c) * m, height: m + 0.04, color: w.rgb(0, 0, 0) }); c = e; }
+      w.T('Scan to see and download these pictures', x0 + size + 14, w.y - 24, 13, w.FB);
+      w.T(url, x0 + size + 14, w.y - 42, 8, w.F, w.grey);
+      w.y -= size + 14;
+    } catch (e) { }
+  }
+  for (const p of list) { w.h(p.name, 3); await mdPdfImage(w, { src: p.src, alt: p.name }); }   // names exactly as players see them
+  return w.bytes();
 }
 
 
@@ -5270,7 +5409,7 @@ async function buildCardsPdf(opt = {}) {
 // ---- QR codes → public card JPGs (uploaded through sync.php, served by card.php) ----
 let qrLoad = null;
 function loadQr() {  // lib/qrcode.js: qrcode-generator 1.4.4 (MIT), defines window.qrcode
-  return qrLoad || (qrLoad = new Promise((res, rej) => { if (window.qrcode) return res(); const s = document.createElement('script'); s.src = 'lib/qrcode.js?v=7a999b3c2f'; s.onload = res; s.onerror = () => { qrLoad = null; rej(new Error('could not load the QR code library')); }; document.head.appendChild(s); }));
+  return qrLoad || (qrLoad = new Promise((res, rej) => { if (window.qrcode) return res(); const s = document.createElement('script'); s.src = 'lib/qrcode.js?v=80db921dd4'; s.onload = res; s.onerror = () => { qrLoad = null; rej(new Error('could not load the QR code library')); }; document.head.appendChild(s); }));
 }
 // 22-char id from the key's private salt + what the face looks like: stable, but unguessable
 async function cardImageId(salt, content) {

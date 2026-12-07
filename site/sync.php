@@ -31,6 +31,11 @@
  *   POST card_has {ids}          → {have:[ids already uploaded]}
  *   POST card_put&id (body = JPG) stores a public card image (see card.php) as pictures/cards/<id>.jpg
  *   POST card_clear              deletes all card images of this key (printed QR codes stop working)
+ *   POST share_has&s {}          → {have:[picture ids]}   session pictures shared with players (see pics.php)
+ *   POST share_put&s&f (body = JPG) stores pictures/sessions/<s>/<f>.jpg
+ *   POST share_set&s {title, pics:[{f, name}]}  writes the list players see; pictures not in it are deleted
+ *   POST share_del&s             stops sharing: deletes the folder
+ *   A share belongs to the key that created it; other keys can't change it.
  */
 
 const QUOTA = 1024 * 1024 * 1024;   // bytes per space
@@ -138,6 +143,7 @@ function migrate_cards(string $DATA): void {
     foreach (array_merge(glob("$old/*.lock") ?: [], glob("$old/*.tmp*") ?: [], ["$old/index.html"]) as $f) @unlink($f);
     @rmdir($old);
 }
+function clip(string $s, int $n): string { return preg_match('/^.{0,' . $n . '}/su', $s, $m) ? $m[0] : substr($s, 0, $n); }   // first n characters (UTF-8)
 function body_json(): array { $j = json_decode((string)file_get_contents('php://input'), true); return is_array($j) ? $j : []; }
 function valid_pack_id($id): bool { return is_string($id) && preg_match('/^[A-Za-z0-9_-]{1,120}$/', $id) === 1; }
 
@@ -190,7 +196,7 @@ case 'state': {
     foreach ($st['items'] ?? [] as $k => $it) if (($it['r'] ?? 0) > $since) $items[$k] = ['t' => $it['t'], 'v' => $it['v']];
     $cards = $st['cards'] ?? [];
     $r = ['rev' => $st['rev'] ?? 0, 'items' => (object)$items, 'packs' => (object)($st['packs'] ?? []),
-        'owner' => $isOwner, 'open' => !empty($cfg['open']), 'usage' => dir_size($dir) + array_sum($cards), 'quota' => QUOTA,
+        'owner' => $isOwner, 'open' => !empty($cfg['open']), 'usage' => dir_size($dir) + array_sum($cards) + array_sum($st['shares'] ?? []), 'quota' => QUOTA,
         'cards' => ['count' => count($cards), 'bytes' => array_sum($cards)], 'salt' => $st['salt']];
     if ($isOwner) {   // traffic on card.php over the last 30 days (all keys; written by card.php)
         $views = 0; $sent = 0; $cut = date('Y-m-d', time() - 30 * 86400);
@@ -282,6 +288,48 @@ case 'card_put': {
     pwrite(pic_dir($DATA, 'cards') . "/$cid.jpg", $data);
     $st['cards'][$cid] = strlen($data);
     jwrite($ST, $st);
+    ok(['ok' => true]);
+}
+// ---- session pictures for players (public through pics.php) ----
+case 'share_has': case 'share_put': case 'share_set': case 'share_del': {
+    $sid = $_GET['s'] ?? '';
+    if (!is_string($sid) || !preg_match('/^[A-Za-z0-9_-]{22}$/', $sid)) fail(400, 'bad share id');
+    $fp = lock($ST); $st = jread($ST);
+    $sd = "$DATA/pictures/sessions/$sid";
+    $mine = isset($st['shares'][$sid]);
+    if (!$mine && is_dir($sd)) fail(403, 'This share belongs to another sync key.');
+    if ($a === 'share_has') {
+        $have = [];
+        foreach (glob("$sd/*.jpg") ?: [] as $f) $have[] = basename($f, '.jpg');
+        ok(['have' => $have]);
+    }
+    if ($a === 'share_del') {
+        foreach (is_dir($sd) ? scandir($sd) : [] as $f) if (is_file("$sd/$f")) @unlink("$sd/$f");
+        @rmdir($sd);
+        unset($st['shares'][$sid]); jwrite($ST, $st);
+        ok(['ok' => true]);
+    }
+    if ($a === 'share_put') {
+        $fid = $_GET['f'] ?? '';
+        if (!is_string($fid) || !preg_match('/^[a-z0-9-]{1,40}$/', $fid)) fail(400, 'bad picture id');
+        $data = file_get_contents('php://input');
+        if ($data === false || !valid_jpeg($data)) fail(400, 'not a JPG (or larger than 4 MB)');
+        if (dir_size($dir) + array_sum($st['cards'] ?? []) + array_sum($st['shares'] ?? []) + strlen($data) > QUOTA) fail(413, 'Sync storage is full.');
+        pwrite(pic_dir($DATA, "sessions/$sid") . "/$fid.jpg", $data);
+    } else {   // share_set
+        $b = body_json(); $pics = [];
+        $title = clip(trim((string)($b['title'] ?? '')), 120) ?: 'Pictures';
+        foreach (array_slice(is_array($b['pics'] ?? null) ? $b['pics'] : [], 0, 500) as $p) {
+            $fid = is_array($p) ? ($p['f'] ?? '') : '';
+            if (!is_string($fid) || !preg_match('/^[a-z0-9-]{1,40}$/', $fid) || !is_file("$sd/$fid.jpg")) continue;
+            $pics[] = ['f' => $fid, 'name' => clip(trim((string)($p['name'] ?? '')), 120) ?: 'Picture'];
+        }
+        $keep = array_column($pics, 'f');
+        foreach (glob("$sd/*.jpg") ?: [] as $f) if (!in_array(basename($f, '.jpg'), $keep, true)) @unlink($f);
+        $tmp = pic_dir($DATA, "sessions/$sid") . '/.tmp-' . bin2hex(random_bytes(4));
+        if (file_put_contents($tmp, json_encode(['title' => $title, 'pics' => $pics, 't' => time()], JF)) === false || !rename($tmp, "$sd/share.json")) { @unlink($tmp); fail(500, 'cannot write the share'); }
+    }
+    $st['shares'][$sid] = dir_size($sd); jwrite($ST, $st);
     ok(['ok' => true]);
 }
 case 'card_clear': {

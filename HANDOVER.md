@@ -33,6 +33,7 @@ Features:
   - Pictures and maps go back where they appeared, monster art sits on its stat block, and a lightbox opens on click.
   - Everything is saved in that browser's IndexedDB, and on the owner's own server when sync is on (see below).
 - **Sync across devices** (Utilities → Sync across devices) needs the PHP host. A private sync key keeps app data and imported books the same on every device; lists such as sessions are merged, never replaced. See §5a.
+- **Player pictures** in a session: one QR code per session; players see and download that session's pictures (`pics.php`). See §5b, Player pictures.
 - **Backup & restore** (Utilities → Backup & restore): one file with everything (optionally imported books), restore it later; automatic backups before connecting sync and before restoring. See §5a2.
 - **Other.** Light/dark theme, mobile layout, offline-friendly data cache.
 
@@ -306,6 +307,14 @@ Goal: one codebase for several rule systems (Draw Steel now, D&D 5e from the SRD
   - Removing a folder never deletes its contents: they move up one level. A folder's PDF merges everything inside it; the session export prints items in tree order, with folder names as headings in the contents.
   - System item kinds (`SYS.session.kinds`) need nothing new: `sessAdd` sets `parent` in the `add` callback they already call.
   - **Tests:** `tests/sessions_test.py` runs 21 checks per system (Draw Steel and 5e).
+- **Player pictures (core, `src/sesspics.js`, `src/pics.php`, both systems):** one item per session (`type: 'pics'`, sidebar "🖼 Player pictures"; adding again opens the existing one): `{pics: [{id, src: 'vimg:<id>', name}], shared, shareId, shareSig}`.
+  - Pictures: paste anywhere on the page, drop, or pick; stored like page pictures (`sessSaveImage(file, 2400, 0.88)`, so maps stay readable). A picked file's name becomes the picture's name; pasted ones are "Picture N". Rename, reorder (← →), remove.
+  - Sharing needs sync: `shareId` = `cardImageId(salt, 'session-pictures
+' + S.id)` (same on every device, unguessable). `picsSync` uploads missing pictures (`VSync.sharePut`, skipping those on the server per `shareHas`), then `shareSet` with `{title: session name, pics: [{f, name}]}`; the server deletes pictures no longer listed. While shared, any change (pictures, names, order, session name) schedules an update; `shareSig` records what was last published. Removing the item or deleting the session stops sharing (`shareDel`).
+  - Server: `sync.php` `share_has/put/set/del` store `.vanadium-data/pictures/sessions/<shareId>/<f>.jpg` + `share.json`; a share belongs to the key that created it (`$st['shares']`, counted in the quota).
+  - Players: **`pics.php?s=<shareId>`**, a page without scripts (strict CSP, `noindex`): every picture to open or download, and "Download all" as a zip (stored, written by hand: no PHP extension needed). Download names are `<session> - <picture> (<last 4 of id>).jpg`, cleaned of characters Windows/phones reject, so downloads from different sessions never overwrite each other.
+  - The item's PDF prints the QR code + link (when shared) and every picture with its name, so the code can be handed out on paper.
+  - **Tests:** `tests/sesspics_test.py` (GM and player browsers against the real PHP server), share endpoints and `pics.php` in `tests/php_test.py`.
 - **Pictures in session pages (core, `src/sess.js`, `src/print.js`, both systems):**
   - While editing a page, paste a picture (Ctrl+V), drop it on the text, or use 🖼 Picture (`#d-img` → hidden `#d-imgf`). `sessSaveImage` shrinks it to at most 1600 px, flattens it onto white and stores a JPEG (quality 0.85) as a data URL, then inserts `![Picture](vimg:<id>)` at the cursor. The page text only holds the id, so pages stay small.
   - Storage: an entry `{id: 'vimg-…', vimg: true, data, w, h, t}` in the IndexedDB `packs` store, kept in memory as `VIMG[id]`. Living in `packs` means book sync carries pictures to other devices with no new server code; `packBelongs` ignores `vimg` entries so they are never treated as books, and the sync status count skips `vimg-` ids. Until a picture arrives on a device, the page shows "Picture not on this device yet".
@@ -367,6 +376,7 @@ Goal: one codebase for several rule systems (Draw Steel now, D&D 5e from the SRD
   - `python tests/cards_test.py [--shots DIR]`: "+ Create card" in both systems: editor preview, deck, re-edit, add again, PDF, reload, delete (needs a build).
   - `python tests/sessions_test.py`: folders in sessions, in both systems: adding into a folder, nesting, moving, reordering, folding, folder PDF, export contents, removing a folder (needs a build).
   - `python tests/backup_test.py [--shots DIR]`: backup download / restore / automatic backups, and two browsers connecting sync without losing sessions, against the real `sync.php` (needs a build and PHP).
+  - `python tests/sesspics_test.py [--shots DIR]`: "Player pictures" in a session shared with players through one QR code: GM browser + player browser, downloads, zip, updates, PDF, stop sharing (needs a build and PHP).
   - `python tests/php_test.py`: runs `sync.php` / `card.php` under PHP's built-in server in a temporary copy of `site/`: card pictures as `.jpg`, upload checks, converting old `.php` card files (needs a build and PHP; finds `php` on PATH, in winget's folder, or `PHP=`).
   - `python tests/encounter_test.py [--shots DIR]`: Draw Steel encounter builder: a new group per add, amounts, moving, one colour per group, notes (paste tidying with `tests/fixtures/pdf_paste.txt`, invented text), PDF, session view (needs a build).
   - `python tests/pictures_test.py [--shots DIR]`: pictures in session pages in both systems: paste, drop, 🖼 Picture, preview, PDF, export, reload, cleanup (needs a build).
