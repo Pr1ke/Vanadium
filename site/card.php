@@ -9,13 +9,23 @@
  * them as .vanadium-data/cards/<id>.php (a PHP guard line + the JPG); those are converted
  * when first asked for (sync.php converts all of them on its next request).
  *
- * Counts views per day in .vanadium-data/card-stats.php (shown to the server owner on the
- * Sync page), so you can keep an eye on traffic.
+ * Counts views per day in .vanadium-data/private-<random>/card-stats.json (shown to the server
+ * owner on the Sync page), so you can keep an eye on traffic. Never writes a .php file.
  */
-const GUARD = "<?php http_response_code(404); exit; ?>\n";
+const GUARD = "<?php http_response_code(404); exit; ?>\n";   // only to read pictures stored by older versions
 @ini_set('display_errors', '0');   // never show visitors PHP warnings (they contain server paths)
 header('X-Content-Type-Options: nosniff');
 
+// the private folder (see sync.php): found by listing .vanadium-data, which the web can't
+function priv_dir(string $DATA): ?string {
+    $find = function () use ($DATA) { foreach (@scandir($DATA) ?: [] as $f) if (preg_match('/^private-[0-9a-f]{32}$/', $f) && is_dir("$DATA/$f")) return "$DATA/$f"; return null; };
+    if ($p = $find()) return $p;
+    if (!is_dir($DATA)) return null;
+    $fp = @fopen("$DATA/private.lock", 'c'); if ($fp) flock($fp, LOCK_EX);
+    if (!($p = $find())) { $p = "$DATA/private-" . bin2hex(random_bytes(16)); if (@mkdir($p, 0700)) @file_put_contents("$p/index.html", ''); else $p = null; }
+    if ($fp) { flock($fp, LOCK_UN); fclose($fp); }
+    return $p;
+}
 function missing(): void {
     http_response_code(404); header('Content-Type: text/plain; charset=utf-8');
     echo "This card image isn't available (any more).\n"; exit;
@@ -33,7 +43,7 @@ if (!is_file($f) && is_file("$DATA/cards/$id.php")) {   // stored by an older ve
     }
 }
 $jpg = @file_get_contents($f);
-if ($jpg === false || strncmp($jpg, "\xFF\xD8\xFF", 3) !== 0) missing();
+if ($jpg === false || bin2hex(substr($jpg, 0, 3)) !== 'ffd8ff') missing();
 
 $etag = '"' . $id . '"';
 header('Cache-Control: public, max-age=86400');   // a day; the id always means the same picture
@@ -46,18 +56,17 @@ header('Content-Length: ' . strlen($jpg));
 echo $jpg;
 
 // ---- daily view counter (best effort: skipped if another request holds the lock) ----
-$sf = "$DATA/card-stats.php";
-if (!is_file($sf) && is_file("$DATA/cards/stats.php")) @rename("$DATA/cards/stats.php", $sf);
-if ($fp = @fopen("$sf.lock", 'c')) {
+// (in the private folder; counts kept by older versions in card-stats.php are added by sync.php)
+$PRIV = priv_dir($DATA); $sf = $PRIV ? "$PRIV/card-stats.json" : null;
+if ($sf && ($fp = @fopen("$sf.lock", 'c'))) {
     if (flock($fp, LOCK_EX | LOCK_NB)) {
-        $raw = @file_get_contents($sf);
-        $st = ($raw !== false && strncmp($raw, GUARD, strlen(GUARD)) === 0) ? json_decode(substr($raw, strlen(GUARD)), true) : [];
+        $st = json_decode((string)@file_get_contents($sf), true);
         if (!is_array($st)) $st = [];
         $day = date('Y-m-d');
         $st[$day] = [($st[$day][0] ?? 0) + 1, ($st[$day][1] ?? 0) + strlen($jpg)];
         $cut = date('Y-m-d', time() - 90 * 86400);
         foreach (array_keys($st) as $d) if ($d < $cut) unset($st[$d]);   // keep 90 days
-        @file_put_contents($sf, GUARD . json_encode($st));
+        @file_put_contents($sf, json_encode($st));
         flock($fp, LOCK_UN);
     }
     fclose($fp);

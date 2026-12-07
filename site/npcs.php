@@ -17,7 +17,6 @@
 const NOTE_MAX = 4000;          // characters per note
 const NOTES_MAX = 4 << 20;      // bytes of all notes of one roster together
 const RATE = [60, 600];         // note saves per address per 10 minutes (per roster; IPv6: per /64 network)
-const GUARD = "<?php http_response_code(404); exit; ?>\n";
 @ini_set('display_errors', '0');
 header('X-Content-Type-Options: nosniff');
 header('Referrer-Policy: no-referrer');
@@ -27,13 +26,24 @@ header('Cache-Control: no-store');
 function str($v): string { return is_string($v) || is_int($v) || is_float($v) ? (string)$v : ''; }   // ?x[]= / JSON objects → ''
 // who is saving, for the rate limit: never stored in the clear; IPv6 grouped per /64 (one phone or home gets a whole /64)
 function client(): string {
-    $ip = (string)($_SERVER['REMOTE_ADDR'] ?? '?'); $bin = @inet_pton($ip);
-    if ($bin !== false && strlen($bin) === 16 && substr($bin, 0, 12) !== str_repeat("\0", 10) . "\xff\xff") $ip = bin2hex(substr($bin, 0, 8)) . '::/64';
+    $ip = (string)($_SERVER['REMOTE_ADDR'] ?? '?');
+    if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) && strpos($ip, '.') === false) $ip = substr(bin2hex(inet_pton($ip)), 0, 16) . '::/64';
     return substr(hash('sha256', 'vanadium-npc:' . $ip), 0, 16);
 }
+// the private folder (see sync.php): found by listing .vanadium-data, which the web can't
+function priv_dir(string $DATA): ?string {
+    $find = function () use ($DATA) { foreach (@scandir($DATA) ?: [] as $f) if (preg_match('/^private-[0-9a-f]{32}$/', $f) && is_dir("$DATA/$f")) return "$DATA/$f"; return null; };
+    if ($p = $find()) return $p;
+    if (!is_dir($DATA)) return null;
+    $fp = @fopen("$DATA/private.lock", 'c'); if ($fp) flock($fp, LOCK_EX);
+    if (!($p = $find())) { $p = "$DATA/private-" . bin2hex(random_bytes(16)); if (@mkdir($p, 0700)) @file_put_contents("$p/index.html", ''); else $p = null; }
+    if ($fp) { flock($fp, LOCK_UN); fclose($fp); }
+    return $p;
+}
+
 function h($s): string { return htmlspecialchars((string)$s, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'); }
 function clip(string $s, int $n): string { return preg_match('/^.{0,' . $n . '}/su', $s, $m) ? $m[0] : substr($s, 0, $n); }
-function json_out(int $code, array $j): void { http_response_code($code); header('Content-Type: application/json'); echo json_encode($j, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE); exit; }
+function json_out(int $code, array $j): void { http_response_code($code); header('Content-Type: application/json'); echo json_encode($j, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE | JSON_HEX_TAG); exit; }
 function page(int $code, string $title, string $body): void {
     http_response_code($code);
     header('Content-Type: text/html; charset=utf-8');
@@ -85,15 +95,16 @@ if ($a === 'note') {
     $fp = @fopen("$dir/notes.lock", 'c'); if (!$fp || !flock($fp, LOCK_EX)) $json ? json_out(404, ['error' => 'This roster isn’t shared (any more).']) : gone();
     $unlock = function () use ($fp) { flock($fp, LOCK_UN); fclose($fp); };
     if (!is_file("$dir/roster.json")) { $unlock(); $json ? json_out(404, ['error' => 'This roster isn’t shared (any more).']) : gone(); }   // stopped meanwhile
-    // rate limit per address (hashed), per roster. A guarded .php file: even where .htaccess is ignored it can't be read.
-    $rs = @file_get_contents("$dir/rate.php"); $rl = is_string($rs) && strncmp($rs, GUARD, strlen(GUARD)) === 0 ? json_decode(substr($rs, strlen(GUARD)), true) : null;
+    // rate limit per address (hashed), per roster: in the private folder, so even where .htaccess is ignored it can't be read
+    $PRIV = priv_dir(__DIR__ . '/.vanadium-data'); $rf = $PRIV ? "$PRIV/npc-rate/$rid.json" : null;
+    if ($rf && !is_dir(dirname($rf))) @mkdir(dirname($rf), 0700);
+    $rl = $rf ? json_decode((string)@file_get_contents($rf), true) : null;
     if (!is_array($rl)) $rl = [];
     $ip = client(); $now = time();
     foreach ($rl as $k => $v) if (!is_array($v) || ($v[1] ?? 0) < $now - RATE[1]) unset($rl[$k]);
     $hit = $rl[$ip] ?? [0, $now];
     if ($hit[0] >= RATE[0]) { $unlock(); $json ? json_out(429, ['error' => 'Too many changes from this device. Try again in a few minutes.']) : page(429, 'Slow down', '<h1>Too many changes</h1><p class="sub">Please try again in a few minutes.</p>'); }
-    $rl[$ip] = [$hit[0] + 1, $hit[1]]; @file_put_contents("$dir/rate.php", GUARD . json_encode($rl));
-    @unlink("$dir/rate.json");   // the readable file earlier versions wrote
+    $rl[$ip] = [$hit[0] + 1, $hit[1]]; if ($rf) @file_put_contents($rf, json_encode($rl));
     $text = clip(rtrim($text), NOTE_MAX);
     $notes = $readNotes(); $cur = $notes[$id] ?? null; $merged = false;
     if ($cur && (string)$cur['t'] !== $base && trim($cur['text']) !== '' && trim($cur['text']) !== trim($text) && trim($text) !== '') {
@@ -101,7 +112,7 @@ if ($a === 'note') {
     }
     $t = max($now, (int)($cur['t'] ?? 0) + 1);
     $notes[$id] = ['text' => $text, 't' => $t];
-    $enc = json_encode($notes, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
+    $enc = json_encode($notes, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE | JSON_HEX_TAG);
     if (strlen($enc) > NOTES_MAX) { $unlock(); $json ? json_out(413, ['error' => 'The notes of this roster are full.']) : page(413, 'Full', '<h1>The notes are full</h1><p class="sub">Ask your Game Master to tidy them up.</p>'); }
     $tmp = "$dir/.tmp-" . bin2hex(random_bytes(4));
     $okw = file_put_contents($tmp, $enc) !== false && rename($tmp, "$dir/notes.json");

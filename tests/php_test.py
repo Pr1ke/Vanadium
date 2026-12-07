@@ -81,7 +81,8 @@ def main():
         check('sync.php: create a key', st == 200 and key, (st, r))
         check('sync.php converts all old card pictures and removes the old cards/ folder',
               open(os.path.join(D, 'pictures', 'cards', old2 + '.jpg'), 'rb').read() == j2 and not os.path.exists(os.path.join(D, 'cards')), os.listdir(D))
-        check('view statistics are kept (card-stats.php)', b'2026-12-01' in open(os.path.join(D, 'card-stats.php'), 'rb').read())
+        PRIV = (glob.glob(os.path.join(D, 'private-*')) or [''])[0]
+        check('view statistics are kept (private folder, card-stats.json)', b'2026-12-01' in open(os.path.join(PRIV, 'card-stats.json'), 'rb').read())
         # ---- uploads
         st, r = srv.api('state', key=key); salt = r.get('salt')
         cid = 'NewCardAbc_ddddddddddd'; j3 = jpeg(630, 880, (60, 160, 60))
@@ -172,8 +173,8 @@ def main():
         check('another sync key cannot change or delete the roster', srv.api('npc_set', {'npcs': []}, key2, f'&r={R}')[0] == 403 and srv.api('npc_del', {}, key2, f'&r={R}')[0] == 403)
         codes = [srv.req(f'npcs.php?r={R}&a=note', {'id': 'n1', 'text': f'spam {i}', 'base': ''})[0] for i in range(62)]
         check('players\' saves are rate limited (per address)', codes[0] == 200 and codes[-1] == 429, codes[-5:])
-        rp = os.path.join(RD, 'rate.php')
-        check('the rate limit file is a guarded .php (addresses hashed, unreadable over the web)', os.path.isfile(rp) and open(rp, 'rb').read().startswith(GUARD) and not os.path.exists(os.path.join(RD, 'rate.json')) and srv.req(f'.vanadium-data/rosters/{R}/rate.php')[2] == b'' and '127.0.0.1' not in open(rp, encoding='utf-8').read())
+        rp = os.path.join(PRIV, 'npc-rate', R + '.json')
+        check('the rate limit data is in the private folder (addresses hashed), not next to the roster', os.path.isfile(rp) and '127.0.0.1' not in open(rp, encoding='utf-8').read() and sorted(os.listdir(RD)) == ['index.html', 'notes.json', 'notes.lock', 'roster.json'], os.listdir(RD))
         # hostile input: arrays instead of text, JSON that isn't an object, huge bodies
         odd = [srv.req(f'npcs.php?r[]={R}')[0], srv.req(f'npcs.php?r={R}&q[]=x')[0], srv.req(f'npcs.php?r={R}&a[]=notes')[0], srv.req(f'npcs.php?r={R}&saved[]=n1&both[]=1')[0],
                srv.req(f'npcs.php?r={R}&a=note', b'[1,2]', ctype='application/json')[0], srv.req(f'npcs.php?r={R}&a=note', b'"x"', ctype='application/json')[0],
@@ -188,7 +189,7 @@ def main():
         st, r = srv.api('state', key=key)
         check('rosters count toward the storage of the key', st == 200 and r['usage'] > 0)
         st, r = srv.api('npc_del', {}, key, f'&r={R}')
-        check('stop sharing the roster: folder gone, page and notes 404', st == 200 and not os.path.exists(RD) and srv.req(f'npcs.php?r={R}')[0] == 404 and srv.req(f'npcs.php?r={R}&a=notes')[0] == 404)
+        check('stop sharing the roster: folder gone, page and notes 404', st == 200 and not os.path.exists(RD) and not os.path.exists(rp) and srv.req(f'npcs.php?r={R}')[0] == 404 and srv.req(f'npcs.php?r={R}&a=notes')[0] == 404)
         check('a note saved after stop sharing -> 404, nothing left behind', srv.req(f'npcs.php?r={R}&a=note', {'id': 'n1', 'text': 'late', 'base': ''})[0] == 404 and not os.path.exists(RD))
         st, r = srv.api('npc_set', {'npcs': [{'id': 'n1', 'name': 'Mara'}]}, key, f'&r={R}')
         check('sharing again after stopping works (same key)', st == 200, r)

@@ -39,13 +39,13 @@ footer{color:var(--ink2);font-size:12px;margin-top:28px}
 function h($s): string { return htmlspecialchars((string)$s, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'); }
 function clip(string $s, int $n): string { return preg_match('/^.{0,' . $n . '}/su', $s, $m) ? $m[0] : substr($s, 0, $n); }
 function safe_name(string $s): string {   // usable as a file name on every system
-    $s = preg_replace('/[\x00-\x1f\x7f\\\\\/:*?"<>|]+/u', ' ', $s) ?? '';
+    $s = preg_replace('/[[:cntrl:]\\\\\/:*?"<>|]+/u', ' ', $s) ?? '';
     $s = trim(preg_replace('/\s+/u', ' ', $s) ?? '', " .");
     return $s === '' ? 'Picture' : $s;
 }
 function file_name(array $sh, array $p): string { return clip(safe_name($sh['title']), 60) . ' - ' . clip(safe_name($p['name']), 80) . ' (' . substr($p['f'], -4) . ')'; }
 function disposition(string $type, string $name): string {
-    $ascii = preg_replace('/[^\x20-\x7e]/', '_', $name); $ascii = str_replace(['"', '\\'], '_', $ascii);
+    $ascii = preg_replace('/[^ -~]/', '_', $name);   // printable ASCII only $ascii = str_replace(['"', '\\'], '_', $ascii);
     return "$type; filename=\"$ascii\"; filename*=UTF-8''" . rawurlencode($name);
 }
 function gone(): void {
