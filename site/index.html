@@ -888,6 +888,30 @@ body.mob .mdedit{grid-template-columns:1fr}body.mob .mdprev{max-height:none}
 .ppf img,.ppf .mdimg-miss{display:block;width:100%;height:150px;object-fit:contain;background:var(--panel2)}.ppf .mdimg-miss{display:flex;align-items:center;justify-content:center;font-size:12px;text-align:center}
 .ppn{margin:8px 8px 4px;font-weight:600}.ppb{display:flex;gap:4px;padding:0 8px 8px}.ppb span{flex:1}
 body.mob .ppshare{flex-direction:column}
+/* NPC roster */
+.npcp .synccard{max-width:900px}
+.npctl{display:block;font-size:13px;color:var(--ink2);margin:0 0 12px;max-width:420px}
+.npctl input{display:block;width:100%;margin-top:4px}
+.npcsh{display:flex;gap:16px;align-items:flex-start;flex-wrap:wrap}.npcsh>div:last-child{flex:1;min-width:240px}
+.npcbar{display:flex;gap:8px;max-width:900px;margin:18px 0 10px}.npcbar input{flex:1;min-width:0}
+.npctw{max-width:900px;overflow-x:auto}
+.npct{width:100%;border-collapse:collapse;font-size:14px}
+.npct th{text-align:left;font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:var(--ink2);padding:6px 8px;border-bottom:1px solid var(--line2)}
+.npct td{padding:8px;border-bottom:1px solid var(--line);vertical-align:top}
+.npct tr[data-ni]{cursor:pointer}.npct tr[data-ni]:hover td,.npct tr[data-ni]:focus td{background:var(--panel2,rgba(127,127,127,.08))}
+.npct .npcc{color:var(--ink2);font-variant-numeric:tabular-nums;white-space:nowrap}
+.npct .npcn{color:var(--ink2);min-width:180px}
+.npcgm{display:inline-block;font-size:10px;font-weight:700;border:1px solid var(--line2);border-radius:4px;padding:0 4px;margin-right:6px;color:var(--ink2)}
+.npcpend{color:var(--accent)}
+.npcempty td{color:var(--ink2);cursor:default}
+.npcf{display:grid;grid-template-columns:110px 1fr;gap:10px;margin-bottom:10px}
+.npcf label,.npcfl{display:block;font-size:13px;color:var(--ink2)}
+.npcf input,.npcfl textarea{display:block;width:100%;margin-top:4px}
+.npcfl{margin-top:10px}.npcfl span{font-size:12px;opacity:.8;margin-left:4px}
+.npcfl textarea{resize:vertical;min-height:70px}
+body.mob .npcf{grid-template-columns:1fr}
+.npcp input:not([type]),.npcdlg input:not([type]),.npcdlg textarea{background:var(--panel);border:1px solid var(--line2);color:var(--ink);padding:8px 10px;border-radius:4px;font:inherit;font-size:15px;outline:none}
+.npcp input:not([type]):focus,.npcdlg input:focus,.npcdlg textarea:focus{border-color:var(--accent)}
 
 /* =================== VANADIUM — clean app theme (overrides) =================== */
 :root, html[data-theme=light]{
@@ -1439,6 +1463,6 @@ body.mob #syssel{max-width:90px;padding:4px 20px 4px 8px;font-size:12px;margin:0
 <div id="roller"></div><!-- the game system's dice roller (SYS.roller), mounted at startup -->
 <div id="hov"></div>
 <div id="toast"></div>
-<script src="sync.js?v=80db921dd4" data-v="80db921dd4"></script><!-- pulls synced data first, then loads app.js -->
+<script src="sync.js?v=2224067f37" data-v="2224067f37"></script><!-- pulls synced data first, then loads app.js -->
 </body>
 </html>

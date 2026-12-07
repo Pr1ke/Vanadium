@@ -277,6 +277,9 @@
     async sharePut(s, f, blob) { await api('share_put', { method: 'POST', query: '&s=' + encodeURIComponent(s) + '&f=' + encodeURIComponent(f), raw: blob }); },
     async shareSet(s, body) { await api('share_set', { method: 'POST', query: '&s=' + encodeURIComponent(s), body }); },
     async shareDel(s) { await api('share_del', { method: 'POST', query: '&s=' + encodeURIComponent(s), body: {} }); },
+    // ---- NPC roster shared with players (see npcs.php) ----
+    async npcSet(r, body) { return (await api('npc_set', { method: 'POST', query: '&r=' + encodeURIComponent(r), body })).notes || {}; },
+    async npcDel(r) { await api('npc_del', { method: 'POST', query: '&r=' + encodeURIComponent(r), body: {} }); },
     packsChanged() { if (key()) syncPacks(); },
     packsRestored(ids) { if (!key()) return; jset(K.prest, [...new Set([...jget(K.prest, []), ...ids])]); syncPacks(); },
     packDeleted(id) { if (!key()) return; const l = jget(K.pdel, []).filter(x => x.id !== id); l.push({ id, t: Date.now() }); jset(K.pdel, l); syncPacks(); },

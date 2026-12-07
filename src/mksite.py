@@ -24,7 +24,7 @@ html=head+extra+open(SRC+'/vanadium.css').read()+''.join(open(SRC+'/systems/%s/%
 # keys, imported books without a system tag) and is the default. Never change it, or that data
 # would appear to belong to another system.
 LEGACY_SYSTEM='drawsteel'
-CORE_MODULES=['print.js','sess.js','sesspics.js','cards.js','backup.js']
+CORE_MODULES=['print.js','sess.js','sesspics.js','cards.js','backup.js','npcs.js']
 js=open(SRC+'/app.js').read(); i=js.rindex('boot();')
 parts=[open(SRC+'/systems/%s/%s'%(s,f)).read() for s,fs in SYSTEM_FILES.items() for f in fs]+[open(SRC+'/'+f).read() for f in CORE_MODULES]
 import hashlib,glob,gzip
@@ -50,5 +50,6 @@ shutil.copy(SRC+'/sync.php',SITE+'/sync.php')      # sync server for PHP hosts
 shutil.copy(SRC+'/sync.js',SITE+'/sync.js')        # sync client; loads app.js
 shutil.copy(SRC+'/card.php',SITE+'/card.php')      # public card JPGs behind the QR codes
 shutil.copy(SRC+'/pics.php',SITE+'/pics.php')      # session pictures shared with players
+shutil.copy(SRC+'/npcs.php',SITE+'/npcs.php')      # NPC roster shared with players
 q=ROOT+'/node_modules/qrcode-generator/qrcode.js'   # qrcode-generator 1.4.4 (MIT), vendored like pdf-lib
 if os.path.exists(q): shutil.copy(q,SITE+'/lib/qrcode.js')

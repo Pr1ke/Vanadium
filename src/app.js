@@ -952,6 +952,7 @@ function route() {
   if (a === 'pinned') { lastType = null; pinnedPage(); return done(); }
   if (a === 'sync') { lastType = null; syncPage(); return done(); }
   if (a === 'backup') { lastType = null; backupPage(); return done(); }
+  if (a === 'npcs') { lastType = null; npcsPage(); return done(); }
   if (a === 'sessions') { lastType = null; sessionsHub(); return done(); }
   if (a === 'session') { lastType = null; sessionPage(b, c); return done(); }
   if (a === 'cards') { lastType = null; cardsPage(); return done(); }

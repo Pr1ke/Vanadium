@@ -103,7 +103,7 @@ function s5Menu() {
   return [
     ['Rules', [['library', 'Library'], ['book--srd52', 'SRD 5.2 Reference'], ['-'], ['conditions'], ['equipment']]],
     ['Characters', [['classes'], ['species'], ['backgrounds'], ['feats'], ['-'], ['spells']]],
-    ['Game Master', [['sessions', 'Sessions'], ['encounter', 'Encounter Builder'], ['initiative', 'Initiative Tracker'], ['-'], ['monsters'], ['book--srd5-monsters', 'Monsters A–Z'], ['imports', 'Imports'], ['-'], ['items'], ['cards', 'Cards: items, spells, quests']]],
+    ['Game Master', [['sessions', 'Sessions'], ['encounter', 'Encounter Builder'], ['initiative', 'Initiative Tracker'], ['npcs', 'NPC Roster'], ['-'], ['monsters'], ['book--srd5-monsters', 'Monsters A–Z'], ['imports', 'Imports'], ['-'], ['items'], ['cards', 'Cards: items, spells, quests']]],
     ['Utilities', [['import', 'Import files'], ['roller', 'Dice Roller'], ['pinned', 'Pinned Items'], ['-'], ['sync', 'Sync across devices'], ['backup', 'Backup & restore'], ['!update', 'Check for updates']]]
   ];
 }

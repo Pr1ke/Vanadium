@@ -8,6 +8,8 @@ accepted, card pictures stored by older versions (.vanadium-data/cards/<id>.php)
 card.php on first view and by sync.php on its next request) and printed QR links keep working.
 Session pictures shared with players: sync.php share_* and the player page pics.php (escaping, one picture,
 downloads with distinct safe names, a valid zip, other keys can't touch a share, stop sharing).
+NPC roster: npc_set (public fields only, never GM notes), npcs.php page and search, player notes by form and JSON,
+keeping both texts when two people save at once, length cut, rate limit, ownership, npc_del.
 Prints PASS/FAIL per check; exits 1 on any failure.
 """
 import glob, io, json, os, shutil, socket, subprocess, sys, tempfile, time, urllib.request, urllib.error
@@ -137,6 +139,44 @@ def main():
         st, r = srv.api('share_del', {}, key, f'&s={S}')
         check('stop sharing: the folder is gone and the page says so', st == 200 and not os.path.exists(os.path.join(D, 'pictures', 'sessions', S)) and srv.req(f'pics.php?s={S}')[0] == 404)
         check('bad share ids are refused', srv.req('pics.php?s=../../x')[0] == 404 and srv.api('share_has', {}, key, '&s=../x')[0] == 400)
+        # ---- NPC roster (sync.php npc_set / npc_del, public npcs.php)
+        import urllib.parse as _up
+        R = 'Roster_ccccccccccccccc'; RD = os.path.join(D, 'rosters', R)
+        form = lambda d: _up.urlencode(d).encode()
+        notes = lambda: json.loads(srv.req(f'npcs.php?r={R}&a=notes')[2])['notes']
+        st, r = srv.api('npc_set', {'title': 'Folk of <Rivergate>', 'npcs': [
+            {'id': 'n1', 'code': '001', 'name': 'Mara Quill', 'race': 'Human', 'location': 'Old Mill', 'gm': 'SECRET-GM-NOTE', 'player': 'Owes us 5 gold'},
+            {'id': 'n2', 'code': '002', 'name': 'Bram <b>&</b> Sons', 'race': 'Dwarf', 'location': 'Rivergate', 'player': ''},
+            {'id': '../evil', 'name': 'x'}, 'junk']}, key, f'&r={R}')
+        check('npc_set publishes the roster and seeds new player notes', st == 200 and r['notes'].get('n1', {}).get('text') == 'Owes us 5 gold' and 'n2' not in r['notes'], r)
+        rj = open(os.path.join(RD, 'roster.json'), encoding='utf-8').read()
+        check('npc_set keeps only the public fields (never GM notes) and skips bad ids', 'SECRET-GM-NOTE' not in rj and '"gm"' not in rj and 'evil' not in rj and json.loads(rj)['npcs'][0] == {'id': 'n1', 'code': '001', 'name': 'Mara Quill', 'race': 'Human', 'location': 'Old Mill'}, rj)
+        st, h, page = srv.req(f'npcs.php?r={R}'); page = page.decode('utf-8')
+        check('npcs.php: everyone listed, escaped, no scripts, strict CSP', st == 200 and 'Mara Quill' in page and 'Bram &lt;b&gt;&amp;&lt;/b&gt; Sons' in page and 'Folk of &lt;Rivergate&gt;' in page and '<script' not in page and "default-src 'none'" in h.get('Content-Security-Policy', '') and 'Owes us 5 gold</textarea>' in page, (st, page[:300]))
+        page = srv.req(f'npcs.php?r={R}&q=dwarf')[2].decode('utf-8')
+        check('npcs.php: search', 'Bram' in page and 'Mara Quill' not in page)
+        # a player saves notes with the plain HTML form (303 back to the page)
+        st, h, page = srv.req(f'npcs.php?r={R}&a=note', form({'id': 'n2', 'text': 'Sells <rope> cheap', 'base': ''}), ctype='application/x-www-form-urlencoded'); page = page.decode('utf-8')
+        check('form save: back on the page with "Saved", text escaped', st == 200 and 'Saved' in page and 'Sells &lt;rope&gt; cheap</textarea>' in page and notes()['n2']['text'] == 'Sells <rope> cheap', (st, page[-400:]))
+        t1 = notes()['n1']['t']
+        st, h, b = srv.req(f'npcs.php?r={R}&a=note', {'id': 'n1', 'text': 'Owes us 5 gold. Paid 2.', 'base': str(t1)}); j = json.loads(b)
+        check('JSON save with the current base replaces the text', st == 200 and j['ok'] and not j['merged'] and j['text'] == 'Owes us 5 gold. Paid 2.' and j['t'] > t1, j)
+        st, h, b = srv.req(f'npcs.php?r={R}&a=note', {'id': 'n1', 'text': 'Has a limp', 'base': str(t1)}); j = json.loads(b)
+        check('saving over someone else\'s newer save keeps both texts', st == 200 and j['merged'] and j['text'] == 'Owes us 5 gold. Paid 2.\n\nHas a limp', j)
+        check('notes: unknown NPC -> 404, GET -> 405', srv.req(f'npcs.php?r={R}&a=note', {'id': 'n9', 'text': 'x', 'base': ''})[0] == 404 and srv.req(f'npcs.php?r={R}&a=note')[0] == 405)
+        st, h, b = srv.req(f'npcs.php?r={R}&a=note', {'id': 'n2', 'text': 'y' * 5000, 'base': str(notes()['n2']['t'])})
+        check('notes are cut at 4000 characters', st == 200 and len(json.loads(b)['text']) == 4000)
+        srv.api('npc_set', {'title': 'Folk', 'npcs': [{'id': 'n1', 'code': '001', 'name': 'Mara Quill', 'player': 'IGNORED'}]}, key, f'&r={R}')
+        n = notes()
+        check('npc_set never overwrites players\' notes; removed NPCs lose theirs', list(n) == ['n1'] and n['n1']['text'].startswith('Owes us'), n)
+        check('another sync key cannot change or delete the roster', srv.api('npc_set', {'npcs': []}, key2, f'&r={R}')[0] == 403 and srv.api('npc_del', {}, key2, f'&r={R}')[0] == 403)
+        codes = [srv.req(f'npcs.php?r={R}&a=note', {'id': 'n1', 'text': f'spam {i}', 'base': ''})[0] for i in range(62)]
+        check('players\' saves are rate limited (per address)', codes[0] == 200 and codes[-1] == 429, codes[-5:])
+        st, r = srv.api('state', key=key)
+        check('rosters count toward the storage of the key', st == 200 and r['usage'] > 0)
+        st, r = srv.api('npc_del', {}, key, f'&r={R}')
+        check('stop sharing the roster: folder gone, page and notes 404', st == 200 and not os.path.exists(RD) and srv.req(f'npcs.php?r={R}')[0] == 404 and srv.req(f'npcs.php?r={R}&a=notes')[0] == 404)
+        check('bad roster ids are refused', srv.req('npcs.php?r=../../x')[0] == 404 and srv.api('npc_set', {}, key, '&r=../x')[0] == 400)
     finally:
         srv.stop(); time.sleep(0.3); shutil.rmtree(tmp, ignore_errors=True)
     print(f'\n{sum(results)}/{len(results)} passed'); sys.exit(0 if all(results) else 1)

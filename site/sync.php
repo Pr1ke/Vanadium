@@ -36,6 +36,9 @@
  *   POST share_set&s {title, pics:[{f, name}]}  writes the list players see; pictures not in it are deleted
  *   POST share_del&s             stops sharing: deletes the folder
  *   A share belongs to the key that created it; other keys can't change it.
+ *   POST npc_set&r {title, npcs:[{id, code, name, race, location, player}]}  publishes the NPC roster players see
+ *        (npcs.php; never GM notes). "player" only seeds notes the server doesn't have yet. → {notes:{id:{text,t}}}
+ *   POST npc_del&r               stops sharing the roster (deletes it and the players' notes)
  */
 
 const QUOTA = 1024 * 1024 * 1024;   // bytes per space
@@ -196,7 +199,7 @@ case 'state': {
     foreach ($st['items'] ?? [] as $k => $it) if (($it['r'] ?? 0) > $since) $items[$k] = ['t' => $it['t'], 'v' => $it['v']];
     $cards = $st['cards'] ?? [];
     $r = ['rev' => $st['rev'] ?? 0, 'items' => (object)$items, 'packs' => (object)($st['packs'] ?? []),
-        'owner' => $isOwner, 'open' => !empty($cfg['open']), 'usage' => dir_size($dir) + array_sum($cards) + array_sum($st['shares'] ?? []), 'quota' => QUOTA,
+        'owner' => $isOwner, 'open' => !empty($cfg['open']), 'usage' => dir_size($dir) + array_sum($cards) + array_sum($st['shares'] ?? []) + array_sum($st['rosters'] ?? []), 'quota' => QUOTA,
         'cards' => ['count' => count($cards), 'bytes' => array_sum($cards)], 'salt' => $st['salt']];
     if ($isOwner) {   // traffic on card.php over the last 30 days (all keys; written by card.php)
         $views = 0; $sent = 0; $cut = date('Y-m-d', time() - 30 * 86400);
@@ -331,6 +334,38 @@ case 'share_has': case 'share_put': case 'share_set': case 'share_del': {
     }
     $st['shares'][$sid] = dir_size($sd); jwrite($ST, $st);
     ok(['ok' => true]);
+}
+// ---- NPC roster for players (public through npcs.php: names, races, locations and the players' notes) ----
+case 'npc_set': case 'npc_del': {
+    $rid = $_GET['r'] ?? '';
+    if (!is_string($rid) || !preg_match('/^[A-Za-z0-9_-]{22}$/', $rid)) fail(400, 'bad roster id');
+    $fp = lock($ST); $st = jread($ST);
+    $rd = "$DATA/rosters/$rid";
+    if (!isset($st['rosters'][$rid]) && is_dir($rd)) fail(403, 'This roster belongs to another sync key.');
+    if ($a === 'npc_del') {
+        foreach (is_dir($rd) ? scandir($rd) : [] as $f) if (is_file("$rd/$f")) @unlink("$rd/$f");
+        @rmdir($rd);
+        unset($st['rosters'][$rid]); jwrite($ST, $st);
+        ok(['ok' => true]);
+    }
+    $b = body_json(); $npcs = []; $seed = [];
+    foreach (array_slice(is_array($b['npcs'] ?? null) ? $b['npcs'] : [], 0, 1000) as $n) {
+        if (!is_array($n) || !is_string($n['id'] ?? null) || !preg_match('/^[A-Za-z0-9_-]{1,40}$/', $n['id'])) continue;
+        $npcs[] = ['id' => $n['id'], 'code' => clip(trim((string)($n['code'] ?? '')), 20), 'name' => clip(trim((string)($n['name'] ?? '')), 120) ?: 'Unnamed',
+            'race' => clip(trim((string)($n['race'] ?? '')), 80), 'location' => clip(trim((string)($n['location'] ?? '')), 120)];
+        $seed[$n['id']] = clip((string)($n['player'] ?? ''), 4000);
+    }
+    if (!is_dir($rd)) { if (!@mkdir($rd, 0700, true)) fail(500, 'cannot create the roster folder'); @file_put_contents("$rd/index.html", ''); @file_put_contents("$DATA/rosters/index.html", ''); }
+    $put = function (string $f, array $j) use ($rd) { $tmp = "$rd/.tmp-" . bin2hex(random_bytes(4)); if (file_put_contents($tmp, json_encode($j, JF)) === false || !rename($tmp, "$rd/$f")) { @unlink($tmp); fail(500, 'cannot write the roster'); } };
+    $put('roster.json', ['title' => clip(trim((string)($b['title'] ?? '')), 120) ?: 'NPCs', 'npcs' => $npcs, 't' => time()]);
+    $nfp = fopen("$rd/notes.lock", 'c'); if ($nfp) flock($nfp, LOCK_EX);   // npcs.php writes notes under the same lock
+    $old = json_decode((string)@file_get_contents("$rd/notes.json"), true); if (!is_array($old)) $old = [];
+    $notes = [];
+    foreach ($npcs as $n) { $id = $n['id']; if (isset($old[$id])) $notes[$id] = $old[$id]; elseif ($seed[$id] !== '') $notes[$id] = ['text' => $seed[$id], 't' => time()]; }
+    $put('notes.json', $notes);
+    if ($nfp) { flock($nfp, LOCK_UN); fclose($nfp); }
+    $st['rosters'][$rid] = dir_size($rd); jwrite($ST, $st);
+    ok(['ok' => true, 'notes' => (object)$notes]);
 }
 case 'card_clear': {
     $fp = lock($ST); $st = jread($ST); $n = 0;
