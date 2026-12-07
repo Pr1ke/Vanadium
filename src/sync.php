@@ -7,6 +7,11 @@
  *   1. .htaccess denies all web access to the folder (Apache / LiteSpeed),
  *   2. every data file is a .php file that exits immediately if requested directly,
  *   3. a space's folder name is sha256(key), so it can't be guessed or listed.
+ * Pictures are the exception: they are meant for players (QR codes), so they are plain .jpg
+ * files in .vanadium-data/pictures/ (card pictures in cards/). Back up that folder to keep
+ * them; the updater never touches .vanadium-data/. They used to be guarded .php files, which
+ * hosts' malware scanners flag (PHP + binary image data), so old ones are converted on the
+ * next request.
  * Data from one key is never readable with another key.
  *
  * The first key ever created on a server becomes the owner. After that new keys can only
@@ -24,7 +29,7 @@
  *   POST rotate                  → {key}   (new key, same data; old key stops working)
  *   POST setopen {open}          (owner only)
  *   POST card_has {ids}          → {have:[ids already uploaded]}
- *   POST card_put&id (body = JPG) stores a public card image (see card.php)
+ *   POST card_put&id (body = JPG) stores a public card image (see card.php) as pictures/cards/<id>.jpg
  *   POST card_clear              deletes all card images of this key (printed QR codes stop working)
  */
 
@@ -92,12 +97,54 @@ function rl_blocked(string $DATA, string $kind, int $limit, int $window): bool {
 }
 
 function dir_size(string $dir): int { $n = 0; foreach (glob("$dir/*") ?: [] as $f) $n += is_file($f) ? filesize($f) : 0; return $n; }
+// ---- pictures: plain JPGs (never .php), checked to really be a JPG ----
+function pic_dir(string $DATA, string $sub): string {
+    $d = "$DATA/pictures/$sub";
+    if (!is_dir($d) && !@mkdir($d, 0700, true)) fail(500, 'cannot create the pictures folder (is .vanadium-data writable by PHP?)');
+    foreach (["$DATA/pictures", $d] as $x) if (!is_file("$x/index.html")) @file_put_contents("$x/index.html", '');
+    return $d;
+}
+function valid_jpeg(string $b): bool {
+    $n = strlen($b);
+    if ($n < 100 || $n > CHUNK_MAX) return false;
+    if (strncmp($b, "\xFF\xD8\xFF", 3) !== 0 || substr($b, -2) !== "\xFF\xD9") return false;
+    if (stripos($b, '<?php') !== false) return false;   // never store anything that looks like code
+    $i = @getimagesizefromstring($b);
+    return is_array($i) && ($i[2] ?? 0) === IMAGETYPE_JPEG && $i[0] > 0 && $i[1] > 0 && $i[0] <= 10000 && $i[1] <= 10000;
+}
+function pwrite(string $f, string $data): void {
+    $tmp = dirname($f) . '/.tmp-' . bin2hex(random_bytes(4));
+    if (file_put_contents($tmp, $data) === false || !rename($tmp, $f)) { @unlink($tmp); fail(500, 'cannot write the picture (is .vanadium-data writable by PHP?)'); }
+}
+// card pictures used to be .vanadium-data/cards/<id>.php (guard line + JPG): move them to pictures/cards/<id>.jpg
+function migrate_cards(string $DATA): void {
+    $old = "$DATA/cards"; if (!is_dir($old)) return;
+    $new = pic_dir($DATA, 'cards');
+    foreach (glob("$old/*.php") ?: [] as $f) {
+        $b = basename($f, '.php');
+        if ($b === 'stats') {   // view counts: add them to the new file
+            $fp = fopen("$DATA/card-stats.php.lock", 'c'); if ($fp) flock($fp, LOCK_EX);
+            $all = jread("$DATA/card-stats.php");
+            foreach (jread($f) as $day => $v) if (is_array($v)) $all[$day] = [($all[$day][0] ?? 0) + (int)($v[0] ?? 0), ($all[$day][1] ?? 0) + (int)($v[1] ?? 0)];
+            if (@file_put_contents("$DATA/card-stats.php", GUARD . json_encode($all)) !== false) @unlink($f);
+            if ($fp) { flock($fp, LOCK_UN); fclose($fp); }
+            continue;
+        }
+        if (!preg_match('/^[A-Za-z0-9_-]{22}$/', $b)) continue;
+        $s = @file_get_contents($f);
+        if ($s === false || strncmp($s, GUARD, strlen(GUARD)) !== 0) continue;
+        if (is_file("$new/$b.jpg") || @file_put_contents("$new/$b.jpg", substr($s, strlen(GUARD))) !== false) @unlink($f);
+    }
+    foreach (array_merge(glob("$old/*.lock") ?: [], glob("$old/*.tmp*") ?: [], ["$old/index.html"]) as $f) @unlink($f);
+    @rmdir($old);
+}
 function body_json(): array { $j = json_decode((string)file_get_contents('php://input'), true); return is_array($j) ? $j : []; }
 function valid_pack_id($id): bool { return is_string($id) && preg_match('/^[A-Za-z0-9_-]{1,120}$/', $id) === 1; }
 
 // ---------------------------------------------------------------------------
 if (!is_https()) fail(403, 'Sync needs HTTPS, so your key is never sent unencrypted.');
 ensure_data_dir($DATA);
+migrate_cards($DATA);
 $a = $_GET['a'] ?? '';
 $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
 if ($method !== 'GET' && $method !== 'POST') fail(405, 'method not allowed');
@@ -147,7 +194,7 @@ case 'state': {
         'cards' => ['count' => count($cards), 'bytes' => array_sum($cards)], 'salt' => $st['salt']];
     if ($isOwner) {   // traffic on card.php over the last 30 days (all keys; written by card.php)
         $views = 0; $sent = 0; $cut = date('Y-m-d', time() - 30 * 86400);
-        foreach (jread("$DATA/cards/stats.php") as $day => $v) if ($day >= $cut) { $views += $v[0]; $sent += $v[1]; }
+        foreach (jread("$DATA/card-stats.php") as $day => $v) if ($day >= $cut) { $views += $v[0]; $sent += $v[1]; }
         $r['cardTraffic'] = ['views' => $views, 'bytes' => $sent];
     }
     ok($r);
@@ -221,26 +268,25 @@ case 'card_has': {
     $ids = body_json()['ids'] ?? [];
     $st = jread($ST); $have = [];
     foreach (is_array($ids) ? $ids : [] as $cid)
-        if (is_string($cid) && isset($st['cards'][$cid]) && is_file("$DATA/cards/$cid.php")) $have[] = $cid;
+        if (is_string($cid) && preg_match('/^[A-Za-z0-9_-]{22}$/', $cid) && isset($st['cards'][$cid]) && is_file("$DATA/pictures/cards/$cid.jpg")) $have[] = $cid;
     ok(['have' => $have]);
 }
 case 'card_put': {
     $cid = $_GET['id'] ?? '';
     if (!preg_match('/^[A-Za-z0-9_-]{22}$/', $cid)) fail(400, 'bad card id');
     $data = file_get_contents('php://input');
-    if ($data === false || strlen($data) > CHUNK_MAX || strncmp($data, "\xFF\xD8\xFF", 3) !== 0) fail(400, 'not a JPG (or larger than 4 MB)');
+    if ($data === false || !valid_jpeg($data)) fail(400, 'not a JPG (or larger than 4 MB)');
     $fp = lock($ST); $st = jread($ST);
     $cardBytes = array_sum($st['cards'] ?? []);
     if (dir_size($dir) + $cardBytes + strlen($data) > QUOTA) fail(413, 'Sync storage is full.');
-    if (!is_dir("$DATA/cards")) { @mkdir("$DATA/cards", 0700); file_put_contents("$DATA/cards/index.html", ''); }
-    gwrite("$DATA/cards/$cid.php", $data);
+    pwrite(pic_dir($DATA, 'cards') . "/$cid.jpg", $data);
     $st['cards'][$cid] = strlen($data);
     jwrite($ST, $st);
     ok(['ok' => true]);
 }
 case 'card_clear': {
     $fp = lock($ST); $st = jread($ST); $n = 0;
-    foreach (array_keys($st['cards'] ?? []) as $cid) if (preg_match('/^[A-Za-z0-9_-]{22}$/', $cid) && @unlink("$DATA/cards/$cid.php")) $n++;
+    foreach (array_keys($st['cards'] ?? []) as $cid) if (preg_match('/^[A-Za-z0-9_-]{22}$/', $cid) && @unlink("$DATA/pictures/cards/$cid.jpg")) $n++;
     $st['cards'] = [];
     jwrite($ST, $st);
     ok(['removed' => $n]);

@@ -745,7 +745,7 @@ function syncPage() {
         <div class="row"><code class="sykey">${syncShowKey ? esc(s.key) : '•'.repeat(24)}</code><button class="btn ghost" id="syshow">${syncShowKey ? 'Hide' : 'Show'}</button></div>
         <div class="row"><button class="btn ghost" id="sycopy">Copy key</button><button class="btn ghost" id="sycopyl" data-url="${esc(url)}">Copy setup link</button></div></div>
       ${s.info && ((s.info.cards && s.info.cards.count) || (s.info.cardTraffic && s.info.cardTraffic.views)) ? `<div class="synccard"><h2>Card pictures</h2>
-        <p>${s.info.cards.count} card picture${s.info.cards.count === 1 ? '' : 's'} uploaded for the QR codes on your card backs (${mb(s.info.cards.bytes)}). Anyone with a printed card can open its picture.${s.info.cardTraffic ? ` In the last 30 days they were opened <b>${s.info.cardTraffic.views}</b> time${s.info.cardTraffic.views === 1 ? '' : 's'} (${mb(s.info.cardTraffic.bytes)} sent, all keys on this server).` : ''}</p>
+        <p>${s.info.cards.count} card picture${s.info.cards.count === 1 ? '' : 's'} uploaded for the QR codes on your card backs (${mb(s.info.cards.bytes)}). Anyone with a printed card can open its picture. On the server they are plain .jpg files in the folder <code>.vanadium-data/pictures/</code> next to this page: back that folder up to keep them (updates never touch it).${s.info.cardTraffic ? ` In the last 30 days they were opened <b>${s.info.cardTraffic.views}</b> time${s.info.cardTraffic.views === 1 ? '' : 's'} (${mb(s.info.cardTraffic.bytes)} sent, all keys on this server).` : ''}</p>
         ${s.info.cards.count ? '<p>Deleting them makes the QR codes on printed cards stop working. Exporting the cards again uploads them again (with the same QR codes).</p><div class="row"><button class="btn ghost danger" id="sycards">Delete all card pictures</button></div>' : ''}</div>` : ''}
       ${s.info && s.info.owner ? `<div class="synccard"><h2>Server owner</h2><p>Your key created the first sync space on this server, so you decide whether other people (your players, for example) may create their own sync keys. Their data would be separate from yours; they can never see your books or notes.</p>
         <label class="sychk"><input type="checkbox" id="syopen" ${s.info.open ? 'checked' : ''}> Let others create their own sync keys</label></div>` : ''}
@@ -1182,7 +1182,7 @@ function classIndex() {
 window.__stSave = (name, blob) => deliverFile(name, blob);
 window.__stGotoPage = pg => gotoPage(String(pg));
 function respitePage() {
-  $('#main').innerHTML = `<div class="resp"><div class="resp-bar"><b>Respite &amp; Downtime</b><span class="sp"></span><span class="rlinks">Rules: <a href="#book--heroes--the-basics--respite">Respite</a> · <a href="#book--heroes--downtime-projects">Downtime projects</a> · <a href="#book--heroes--rewards--renown">Renown &amp; followers</a></span></div><iframe id="respframe" src="respite.html?v=4622eeb6db" title="Respite: a Draw Steel downtime companion"></iframe></div>`;
+  $('#main').innerHTML = `<div class="resp"><div class="resp-bar"><b>Respite &amp; Downtime</b><span class="sp"></span><span class="rlinks">Rules: <a href="#book--heroes--the-basics--respite">Respite</a> · <a href="#book--heroes--downtime-projects">Downtime projects</a> · <a href="#book--heroes--rewards--renown">Renown &amp; followers</a></span></div><iframe id="respframe" src="respite.html?v=e1c493c566" title="Respite: a Draw Steel downtime companion"></iframe></div>`;
   document.title = 'Respite — Vanadium';
 }
 
@@ -5269,7 +5269,7 @@ async function buildCardsPdf(opt = {}) {
 // ---- QR codes → public card JPGs (uploaded through sync.php, served by card.php) ----
 let qrLoad = null;
 function loadQr() {  // lib/qrcode.js: qrcode-generator 1.4.4 (MIT), defines window.qrcode
-  return qrLoad || (qrLoad = new Promise((res, rej) => { if (window.qrcode) return res(); const s = document.createElement('script'); s.src = 'lib/qrcode.js?v=4622eeb6db'; s.onload = res; s.onerror = () => { qrLoad = null; rej(new Error('could not load the QR code library')); }; document.head.appendChild(s); }));
+  return qrLoad || (qrLoad = new Promise((res, rej) => { if (window.qrcode) return res(); const s = document.createElement('script'); s.src = 'lib/qrcode.js?v=e1c493c566'; s.onload = res; s.onerror = () => { qrLoad = null; rej(new Error('could not load the QR code library')); }; document.head.appendChild(s); }));
 }
 // 22-char id from the key's private salt + what the face looks like: stable, but unguessable
 async function cardImageId(salt, content) {
